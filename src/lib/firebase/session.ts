@@ -8,6 +8,7 @@ import { logger } from "@/lib/logger";
 export interface AuthenticatedSeller {
   uid: string;
   email: string;
+  emailVerified: boolean;
   name: string;
   picture?: string;
 }
@@ -32,6 +33,7 @@ export async function getOptionalSellerSession(): Promise<AuthenticatedSeller | 
     return {
       uid: decoded.uid,
       email: decoded.email || "",
+      emailVerified: Boolean(decoded.email_verified),
       name: decoded.name || decoded.email?.split("@")[0] || "Seller",
       picture: decoded.picture,
     };

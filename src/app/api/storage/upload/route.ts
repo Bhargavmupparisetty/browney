@@ -1,0 +1,98 @@
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { SAFEGUARD_LIMITS } from "@/config/constants";
+import { enforceRateLimit } from "@/lib/cache/ratelimit";
+import { AppError, toErrorResponse } from "@/lib/errors";
+import { requireSellerSession } from "@/lib/firebase/session";
+import {
+  detectImageMimeFromMagicBytes,
+  uploadPrivateScreenshotBuffer,
+  uploadPublicAssetBuffer,
+  validateImageMimeAndSize,
+} from "@/lib/storage/r2";
+import { getSellerById } from "@/modules/sellers/seller.service";
+
+const scopeSchema = z.enum([
+  "seller_product",
+  "seller_upi",
+  "seller_logo",
+  "buyer_screenshot",
+]);
+
+export async function POST(request: Request) {
+  try {
+    await enforceRateLimit(request, SAFEGUARD_LIMITS.STORAGE_PRESIGN);
+
+    const formData = await request.formData();
+    const rawScope = formData.get("scope");
+    const rawSellerId = formData.get("sellerId");
+    const file = formData.get("file");
+
+    const scope = scopeSchema.parse(rawScope);
+    if (!(file instanceof File)) {
+      throw new AppError("VALIDATION_ERROR", "Image file is required.", 422);
+    }
+
+    // Check declared size & MIME before buffering bytes into memory
+    const declaredType = file.type || "image/webp";
+    validateImageMimeAndSize(declaredType, file.size);
+
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const verifiedMime = detectImageMimeFromMagicBytes(bytes);
+    if (!verifiedMime) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Invalid image file content. Upload a real PNG, JPEG, or WebP image.",
+        422
+      );
+    }
+    const contentType = verifiedMime;
+
+    if (
+      scope === "seller_product" ||
+      scope === "seller_upi" ||
+      scope === "seller_logo"
+    ) {
+      const session = await requireSellerSession();
+      const category =
+        scope === "seller_product"
+          ? "products"
+          : scope === "seller_logo"
+            ? "logo"
+            : "upi";
+
+      const uploaded = await uploadPublicAssetBuffer({
+        sellerId: session.uid,
+        category,
+        contentType,
+        bytes,
+      });
+
+      return NextResponse.json({ ok: true, data: uploaded });
+    }
+
+    const sellerId = typeof rawSellerId === "string" ? rawSellerId.trim() : "";
+    if (!sellerId) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Target sellerId is required for payment screenshot upload.",
+        422
+      );
+    }
+
+    const seller = await getSellerById(sellerId);
+    if (!seller) {
+      throw new AppError("NOT_FOUND", "Storefront not found.", 404);
+    }
+
+    const uploaded = await uploadPrivateScreenshotBuffer({
+      sellerId: seller.id,
+      contentType,
+      bytes,
+    });
+
+    return NextResponse.json({ ok: true, data: uploaded });
+  } catch (err) {
+    return toErrorResponse(err, "API_STORAGE_UPLOAD");
+  }
+}

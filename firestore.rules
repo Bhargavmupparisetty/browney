@@ -58,6 +58,11 @@ service cloud.firestore {
         allow read: if true;
         allow write: if false;
       }
+
+      // 1g. Web Push Subscriptions (Server-only via Firebase Admin SDK; zero direct client access)
+      match /push_subscriptions/{subId} {
+        allow read, write: if false;
+      }
     }
 
     // 2. Private Seller Integrations & Secrets (Telegram Chat ID, Link Token, Owner Email)
@@ -83,6 +88,17 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /review_tokens/{token} {
+      allow read, write: if false;
+    }
+
+    // 5. Private User Account Profiles (Owner-only read; mutated exclusively via Firebase Admin SDK)
+    match /user_profiles/{userId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    // 6. Store Abuse & Grievance Reports (Server-only via Firebase Admin SDK; zero direct client access)
+    match /store_reports/{reportId} {
       allow read, write: if false;
     }
   }

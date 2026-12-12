@@ -11,6 +11,8 @@ import {
 import { getSellerSecrets } from "@/modules/sellers/seller.service";
 import {
   createQnaInputSchema,
+  getLinkedTelegramChats,
+  normalizeTelegramPrefs,
   type Product,
   type ProductQnA,
   type SellerProfile,
@@ -85,30 +87,42 @@ export async function createProductQuestion(rawInput: unknown): Promise<ProductQ
 
   await sellerRef.collection("qna").doc(qnaId).set(qna);
 
-  if (secrets?.telegramChatId) {
-    const tgRes = await sendTelegramMessage({
-      chatId: secrets.telegramChatId,
-      html: [
-        `💬 <b>New Buyer Inquiry</b> · <code>#QNA_${qnaId}</code>`,
-        `<b>Product:</b> ${escapeTelegramHtml(product.title)}`,
-        `<b>From:</b> ${escapeTelegramHtml(input.buyerEmail)}`,
-        `<b>Question:</b> "${escapeTelegramHtml(input.question)}"`,
-        ``,
-        `<i>Swipe/Reply directly to this message in Telegram to email your answer to the buyer.</i>`,
-      ].join("\n"),
-    });
+  const linkedChats = getLinkedTelegramChats(secrets);
+  const tgPrefs = normalizeTelegramPrefs(secrets?.telegramPrefs);
+  if (linkedChats.length > 0 && tgPrefs.qnaAlerts) {
+    const html = [
+      `💬 <b>New Buyer Inquiry</b> · <code>#QNA_${qnaId}</code>`,
+      `<b>Product:</b> ${escapeTelegramHtml(product.title)}`,
+      `<b>From:</b> ${escapeTelegramHtml(input.buyerEmail)}`,
+      `<b>Question:</b> "${escapeTelegramHtml(input.question)}"`,
+      ``,
+      `<i>Swipe/Reply directly to this message in Telegram to email your answer to the buyer.</i>`,
+    ].join("\n");
 
-    if (tgRes.ok && tgRes.messageId) {
+    const sent = await Promise.all(
+      linkedChats.map(async (recipient) => {
+        const tgRes = await sendTelegramMessage({
+          chatId: recipient.chatId,
+          html,
+        });
+        return tgRes.ok && tgRes.messageId ? tgRes.messageId : null;
+      })
+    );
+
+    const msgIds = sent.filter((id): id is number => id !== null);
+    if (msgIds.length > 0) {
       await Promise.all([
         sellerRef.collection("qna").doc(qnaId).update({
-          telegramMessageId: tgRes.messageId,
+          telegramMessageId: msgIds[0]!,
         }),
-        sellerRef
-          .collection("qna_msg_map")
-          .doc(String(tgRes.messageId))
-          .set({ qnaId, createdAt: nowIso }),
+        ...msgIds.map((msgId) =>
+          sellerRef
+            .collection("qna_msg_map")
+            .doc(String(msgId))
+            .set({ qnaId, createdAt: nowIso })
+        ),
       ]);
-      qna.telegramMessageId = tgRes.messageId;
+      qna.telegramMessageId = msgIds[0]!;
     }
   }
 

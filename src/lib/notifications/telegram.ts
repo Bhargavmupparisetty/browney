@@ -89,12 +89,22 @@ export async function sendTelegramMessage(params: {
   html: string;
   inlineKeyboard?: TelegramInlineButton[][];
   forceReply?: boolean;
+  requestContactButtonText?: string;
+  removeReplyKeyboard?: boolean;
 }): Promise<TelegramCallResult> {
   const reply_markup = params.inlineKeyboard
     ? { inline_keyboard: params.inlineKeyboard }
-    : params.forceReply
-      ? { force_reply: true, selective: true }
-      : undefined;
+    : params.requestContactButtonText
+      ? {
+          keyboard: [[{ text: params.requestContactButtonText, request_contact: true }]],
+          resize_keyboard: true,
+          one_time_keyboard: true,
+        }
+      : params.removeReplyKeyboard
+        ? { remove_keyboard: true }
+        : params.forceReply
+          ? { force_reply: true, selective: true }
+          : undefined;
 
   return callTelegramApi("sendMessage", {
     chat_id: params.chatId,

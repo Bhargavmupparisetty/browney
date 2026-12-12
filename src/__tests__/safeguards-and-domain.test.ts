@@ -1,11 +1,34 @@
+import jsQR from "jsqr";
+import QRCode from "qrcode";
 import { describe, expect, it } from "vitest";
 import { SAFEGUARD_LIMITS } from "@/config/constants";
 import { checkMemoryRateLimit } from "@/lib/cache/ratelimit";
-import { assertTenantScreenshotKey } from "@/lib/storage/r2";
+import {
+  assertTenantScreenshotKey,
+  detectImageMimeFromMagicBytes,
+} from "@/lib/storage/r2";
+import { formatByteSize, getCompressionPreset } from "@/lib/storage/image-webp";
 import { getIstPeriodBounds } from "@/lib/time";
 import {
+  isValidGoogleMapsUrl,
+  isValidHttpUrl,
+  isValidInstagramInput,
+  isValidUpiId,
+  parseUpiQrPayload,
+} from "@/lib/validation";
+import {
+  checkoutIntentInputSchema,
   createOrderInputSchema,
+  DEFAULT_TELEGRAM_PREFS,
+  getLinkedTelegramChats,
+  mergeVerifiedEmailEntries,
+  normalizeTelegramPrefs,
+  productInputSchema,
+  reportStoreInputSchema,
+  sellerProfileInputSchema,
   slugSchema,
+  telegramPrefsSchema,
+  userProfileUpdateSchema,
 } from "@/types/domain";
 
 describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
@@ -112,5 +135,389 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
     // Nov 29, 2026 at 11:00 PM IST (NOT last day)
     const nov29Ist = getIstPeriodBounds(new Date("2026-11-29T17:30:00.000Z"));
     expect(nov29Ist.isLastDayOfMonthIst).toBe(false);
+  });
+
+  it("assigns scope-optimized image compression targets and formats byte sizes", () => {
+    expect(getCompressionPreset("seller_logo")).toEqual({
+      maxDimension: 512,
+      targetBytes: 150 * 1024,
+    });
+    expect(getCompressionPreset("seller_upi")).toEqual({
+      maxDimension: 1024,
+      targetBytes: 250 * 1024,
+    });
+    expect(getCompressionPreset("buyer_screenshot")).toEqual({
+      maxDimension: 1280,
+      targetBytes: 350 * 1024,
+    });
+    expect(getCompressionPreset("seller_product")).toEqual({
+      maxDimension: 1400,
+      targetBytes: 400 * 1024,
+    });
+
+    expect(formatByteSize(512)).toBe("512 B");
+    expect(formatByteSize(65 * 1024)).toBe("65 KB");
+    expect(formatByteSize(1.5 * 1024 * 1024)).toBe("1.5 MB");
+  });
+
+  it("validates Google Maps URLs, UPI VPAs, Instagram handles, and rejects unsafe schemes", () => {
+    expect(isValidGoogleMapsUrl("https://maps.app.goo.gl/xyz123")).toBe(true);
+    expect(isValidGoogleMapsUrl("https://www.google.com/maps/place/Mumbai")).toBe(true);
+    expect(isValidGoogleMapsUrl("https://maps.google.com/?q=19.076,72.877")).toBe(true);
+    expect(isValidGoogleMapsUrl("https://evil.example.com/maps")).toBe(false);
+    expect(isValidGoogleMapsUrl("javascript:alert(1)")).toBe(false);
+
+    expect(isValidUpiId("gloombook.store@okaxis")).toBe(true);
+    expect(isValidUpiId("bad upi@ok")).toBe(false);
+    expect(isValidUpiId("@okaxis")).toBe(false);
+
+    expect(isValidInstagramInput("@bombay.archive")).toBe(true);
+    expect(isValidInstagramInput("https://instagram.com/bombayarchive")).toBe(true);
+    expect(isValidInstagramInput("javascript:alert(1)")).toBe(false);
+
+    expect(isValidHttpUrl("https://gloombook.com")).toBe(true);
+    expect(isValidHttpUrl("ftp://gloombook.com")).toBe(false);
+
+    const validProfile = sellerProfileInputSchema.safeParse({
+      slug: "bombay-archive",
+      businessName: "Bombay Archive",
+      contactEmail: "hello@bombayarchive.in",
+      contactPhone: "9876543210",
+      upiId: "bombay@okaxis",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+      shopMapUrl: "https://maps.app.goo.gl/xyz123",
+    });
+    expect(validProfile.success).toBe(true);
+
+    const badEmail = sellerProfileInputSchema.safeParse({
+      slug: "bombay-archive",
+      businessName: "Bombay Archive",
+      contactEmail: "not-an-email",
+      contactPhone: "9876543210",
+      upiId: "bombay@okaxis",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+    });
+    expect(badEmail.success).toBe(false);
+
+    const badPhone = sellerProfileInputSchema.safeParse({
+      slug: "bombay-archive",
+      businessName: "Bombay Archive",
+      contactEmail: "hello@bombayarchive.in",
+      contactPhone: "12345",
+      upiId: "bombay@okaxis",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+    });
+    expect(badPhone.success).toBe(false);
+
+    const badMaps = sellerProfileInputSchema.safeParse({
+      slug: "bombay-archive",
+      businessName: "Bombay Archive",
+      contactEmail: "hello@bombayarchive.in",
+      contactPhone: "9876543210",
+      upiId: "bombay@okaxis",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+      shopMapUrl: "https://not-google-maps.example/place",
+    });
+    expect(badMaps.success).toBe(false);
+  });
+
+  it("decodes genuine UPI QR matrices via jsQR and rejects non-UPI payloads", () => {
+    const qr = QRCode.create("upi://pay?pa=bhargav@okaxis&pn=Bhargav&cu=INR", {
+      errorCorrectionLevel: "M",
+    });
+    const scale = 4;
+    const margin = 4;
+    const modules = qr.modules.size;
+    const size = (modules + margin * 2) * scale;
+    const rgba = new Uint8ClampedArray(size * size * 4);
+    rgba.fill(255);
+
+    for (let y = 0; y < modules; y++) {
+      for (let x = 0; x < modules; x++) {
+        if (qr.modules.get(y, x)) {
+          for (let sy = 0; sy < scale; sy++) {
+            for (let sx = 0; sx < scale; sx++) {
+              const px = (x + margin) * scale + sx;
+              const py = (y + margin) * scale + sy;
+              const idx = (py * size + px) * 4;
+              rgba[idx] = 0;
+              rgba[idx + 1] = 0;
+              rgba[idx + 2] = 0;
+              rgba[idx + 3] = 255;
+            }
+          }
+        }
+      }
+    }
+
+    const decoded = jsQR(rgba, size, size);
+    expect(decoded?.data).toBe("upi://pay?pa=bhargav@okaxis&pn=Bhargav&cu=INR");
+    expect(parseUpiQrPayload(decoded!.data)).toEqual({
+      isUpi: true,
+      upiId: "bhargav@okaxis",
+      payeeName: "Bhargav",
+    });
+
+    expect(parseUpiQrPayload("https://gloombook.com")).toEqual({
+      isUpi: false,
+      upiId: null,
+      payeeName: null,
+    });
+  });
+
+  it("supports Deliverable (PHYSICAL), Store Pickup (PICKUP), and optional stockCount on products", () => {
+    const pickupProd = productInputSchema.safeParse({
+      title: "Bandhani Dupatta",
+      description: "Available for stall pickup only",
+      priceInr: 899,
+      imageUrl: "/api/storage/public/public/seller/products/img.webp",
+      imageUrls: [
+        "/api/storage/public/public/seller/products/img.webp",
+        "/api/storage/public/public/seller/products/img2.webp",
+        "/api/storage/public/public/seller/products/img3.webp",
+      ],
+      productType: "PICKUP",
+      stockCount: null,
+    });
+    expect(pickupProd.success).toBe(true);
+
+    const tooManyImages = productInputSchema.safeParse({
+      title: "Bandhani Dupatta",
+      description: "Too many photos test",
+      priceInr: 899,
+      imageUrl: "/api/storage/public/public/seller/products/img1.webp",
+      imageUrls: [
+        "/api/storage/public/public/seller/products/img1.webp",
+        "/api/storage/public/public/seller/products/img2.webp",
+        "/api/storage/public/public/seller/products/img3.webp",
+        "/api/storage/public/public/seller/products/img4.webp",
+      ],
+      productType: "PHYSICAL",
+    });
+    expect(tooManyImages.success).toBe(false);
+
+    const deliverableProd = productInputSchema.safeParse({
+      title: "Block Print Shirt",
+      description: "Ships across India",
+      priceInr: 1299,
+      imageUrl: "/api/storage/public/public/seller/products/shirt.webp",
+      productType: "PHYSICAL",
+      stockCount: 5,
+    });
+    expect(deliverableProd.success).toBe(true);
+
+    const invalidType = productInputSchema.safeParse({
+      title: "Test Item",
+      description: "Invalid type check",
+      priceInr: 500,
+      imageUrl: "/api/storage/public/public/seller/products/x.webp",
+      productType: "INVALID_TYPE",
+    });
+    expect(invalidType.success).toBe(false);
+  });
+
+  it("normalizes and validates seller Telegram alert preferences", () => {
+    expect(normalizeTelegramPrefs(undefined)).toEqual(DEFAULT_TELEGRAM_PREFS);
+    expect(normalizeTelegramPrefs({ liveBuyerPings: false })).toEqual({
+      orderAlerts: true,
+      liveBuyerPings: false,
+      qnaAlerts: true,
+      monthlyDigest: true,
+    });
+
+    const parsed = telegramPrefsSchema.safeParse({
+      orderAlerts: true,
+      liveBuyerPings: false,
+      qnaAlerts: true,
+      monthlyDigest: false,
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it("deduplicates and normalizes multiple linked Telegram chats per seller", () => {
+    const chats = getLinkedTelegramChats({
+      telegramChatId: "111",
+      telegramUsername: "owner_bot",
+      telegramChats: [
+        { chatId: "111", username: "owner_bot", linkedAt: "2026-12-12T00:00:00Z" },
+        { chatId: "222", username: "staff_bot", linkedAt: "2026-12-12T01:00:00Z" },
+        { chatId: "111", username: "duplicate", linkedAt: "2026-12-12T02:00:00Z" },
+      ],
+      updatedAt: "2026-12-12T00:00:00Z",
+    });
+
+    expect(chats).toHaveLength(2);
+    expect(chats[0]?.chatId).toBe("111");
+    expect(chats[1]?.chatId).toBe("222");
+  });
+
+  it("merges and deduplicates verified emails under UserProfile", () => {
+    const merged = mergeVerifiedEmailEntries({
+      primaryEmail: "Owner@Gmail.com ",
+      primaryVerified: true,
+      existing: [
+        { email: "orders@brand.in", source: "OTP", verifiedAt: "2026-12-12T01:00:00Z" },
+      ],
+      extraEmail: { email: "ORDERS@brand.in", source: "OTP", verifiedAt: "2026-12-12T02:00:00Z" },
+    });
+
+    expect(merged).toHaveLength(2);
+    expect(merged[0]?.email).toBe("owner@gmail.com");
+    expect(merged[0]?.source).toBe("GOOGLE");
+    expect(merged[1]?.email).toBe("orders@brand.in");
+    expect(merged[1]?.source).toBe("OTP");
+
+    const duplicatePrimary = mergeVerifiedEmailEntries({
+      primaryEmail: "owner@gmail.com",
+      primaryVerified: true,
+      existing: merged,
+      extraEmail: { email: "owner@gmail.com", source: "OTP", verifiedAt: "2026-12-12T03:00:00Z" },
+    });
+    expect(duplicatePrimary).toHaveLength(2);
+  });
+
+  it("validates userProfileUpdateSchema fields cleanly", () => {
+    expect(
+      userProfileUpdateSchema.safeParse({
+        displayName: "Niranjan Store Owner",
+        ownerPhone: "9876543210",
+      }).success
+    ).toBe(true);
+
+    expect(
+      userProfileUpdateSchema.safeParse({
+        displayName: "Niranjan Store Owner",
+        ownerPhone: "",
+      }).success
+    ).toBe(true);
+
+    expect(
+      userProfileUpdateSchema.safeParse({
+        displayName: "N",
+        ownerPhone: "9876543210",
+      }).success
+    ).toBe(false);
+
+    expect(
+      userProfileUpdateSchema.safeParse({
+        displayName: "Niranjan",
+        ownerPhone: "12345",
+      }).success
+    ).toBe(false);
+  });
+
+  it("verifies real image magic bytes and rejects spoofed payloads", () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+    const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+    const spoofedHtml = new TextEncoder().encode("<html><script>alert(1)</script></html>");
+
+    expect(detectImageMimeFromMagicBytes(png)).toBe("image/png");
+    expect(detectImageMimeFromMagicBytes(jpg)).toBe("image/jpeg");
+    expect(detectImageMimeFromMagicBytes(webp)).toBe("image/webp");
+    expect(detectImageMimeFromMagicBytes(spoofedHtml)).toBeNull();
+    expect(detectImageMimeFromMagicBytes(new Uint8Array([1, 2, 3]))).toBeNull();
+  });
+
+  it("allows UPI ID only, UPI QR only, or both, and rejects neither", () => {
+    const idOnly = sellerProfileInputSchema.safeParse({
+      slug: "chai-stall",
+      businessName: "Chai Stall",
+      contactEmail: "chai@example.com",
+      contactPhone: "9876543210",
+      upiId: "chaistall@okaxis",
+      upiQrUrl: "",
+    });
+    expect(idOnly.success).toBe(true);
+
+    const qrOnly = sellerProfileInputSchema.safeParse({
+      slug: "chai-stall",
+      businessName: "Chai Stall",
+      contactEmail: "chai@example.com",
+      contactPhone: "9876543210",
+      upiId: "",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+    });
+    expect(qrOnly.success).toBe(true);
+
+    const neither = sellerProfileInputSchema.safeParse({
+      slug: "chai-stall",
+      businessName: "Chai Stall",
+      contactEmail: "chai@example.com",
+      contactPhone: "9876543210",
+      upiId: "",
+      upiQrUrl: "",
+    });
+    expect(neither.success).toBe(false);
+  });
+
+  it("validates storefront abuse report submissions", () => {
+    expect(
+      reportStoreInputSchema.safeParse({
+        sellerId: "seller_1234",
+        reason: "NON_DELIVERY",
+        reporterEmail: "buyer@example.com",
+        orderRef: "AB12CD34",
+        details: "Paid 499 via UPI 5 days ago and received no dispatch reply.",
+      }).success
+    ).toBe(true);
+
+    expect(
+      reportStoreInputSchema.safeParse({
+        sellerId: "seller_1234",
+        reason: "OTHER",
+        details: "short",
+      }).success
+    ).toBe(false);
+  });
+
+  it("supports BOTH fulfillment type, product variants, quantity, and selectedVariant", () => {
+    const bothProduct = productInputSchema.safeParse({
+      title: "Cotton Kurta",
+      description: "Available for courier delivery or stall pickup",
+      priceInr: 799,
+      imageUrl: "/api/storage/public/public/seller/products/kurta.webp",
+      productType: "BOTH",
+      variants: ["S", "M", "L", "XL"],
+      stockCount: 10,
+    });
+    expect(bothProduct.success).toBe(true);
+
+    const intentOk = checkoutIntentInputSchema.safeParse({
+      sellerId: "seller_1234",
+      productId: "prod_1234",
+      fulfillmentMode: "PICKUP",
+      quantity: 3,
+      selectedVariant: "M",
+      buyerName: "Asha Rao",
+      buyerEmail: "asha@example.com",
+      buyerPhone: "9876543210",
+    });
+    expect(intentOk.success).toBe(true);
+    if (intentOk.success) {
+      expect(intentOk.data.quantity).toBe(3);
+      expect(intentOk.data.fulfillmentMode).toBe("PICKUP");
+      expect(intentOk.data.selectedVariant).toBe("M");
+    }
+
+    const intentZeroQty = checkoutIntentInputSchema.safeParse({
+      sellerId: "seller_1234",
+      productId: "prod_1234",
+      quantity: 0,
+      buyerName: "Asha Rao",
+      buyerEmail: "asha@example.com",
+      buyerPhone: "9876543210",
+    });
+    expect(intentZeroQty.success).toBe(false);
+
+    const intentTooManyQty = checkoutIntentInputSchema.safeParse({
+      sellerId: "seller_1234",
+      productId: "prod_1234",
+      quantity: 25,
+      buyerName: "Asha Rao",
+      buyerEmail: "asha@example.com",
+      buyerPhone: "9876543210",
+    });
+    expect(intentTooManyQty.success).toBe(false);
   });
 });

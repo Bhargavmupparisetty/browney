@@ -4,6 +4,7 @@ import { enforceRateLimit } from "@/lib/cache/ratelimit";
 import { toErrorResponse } from "@/lib/errors";
 import { requireSellerSession } from "@/lib/firebase/session";
 import {
+  deleteProduct,
   toggleProductStock,
   updateProduct,
 } from "@/modules/products/product.service";
@@ -27,5 +28,22 @@ export async function PATCH(
     return NextResponse.json({ ok: true, data: { product } });
   } catch (err) {
     return toErrorResponse(err, "API_SELLER_PRODUCT_PATCH");
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await requireSellerSession();
+    await enforceRateLimit(request, SAFEGUARD_LIMITS.SELLER_MUTATION, session.uid);
+
+    const { id } = await context.params;
+    await deleteProduct(session.uid, id);
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return toErrorResponse(err, "API_SELLER_PRODUCT_DELETE");
   }
 }

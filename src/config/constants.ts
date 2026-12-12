@@ -54,7 +54,15 @@ export const SAFEGUARD_LIMITS = {
   SELLER_MUTATION: { limit: 30, windowSeconds: 60, prefix: "rl:seller" },
   /** Auth Session Exchange: max 10 calls / 60s per IP */
   AUTH_SESSION: { limit: 10, windowSeconds: 60, prefix: "rl:auth" },
+  /** Web Push Subscribe / Unsubscribe: max 15 calls / 60s per IP */
+  PUSH_SUBSCRIBE: { limit: 15, windowSeconds: 60, prefix: "rl:push" },
+  /** Buyer Contact OTP Send/Verify: max 8 calls / 10 mins per seller */
+  CONTACT_OTP: { limit: 8, windowSeconds: 600, prefix: "rl:otp" },
+  /** Storefront Abuse / Fraud Report: max 5 reports / hour per IP */
+  REPORT_CREATE: { limit: 5, windowSeconds: 3600, prefix: "rl:report" },
 } as const;
+
+export const MAX_TELEGRAM_CHATS_PER_SELLER = 5;
 
 /**
  * Server (Upstash Redis) & Client (Device Storage) Cache TTLs

@@ -110,6 +110,41 @@ export function clearCheckoutDraft(slug: string, productId: string): void {
 }
 
 // ----------------------------------------------------------------------------
+// 1b. Saved Repeat Buyer Details on Device (Auto-fill across products/stores)
+// ----------------------------------------------------------------------------
+
+export interface DeviceBuyerProfile {
+  buyerName: string;
+  buyerEmail: string;
+  buyerPhone: string;
+  shippingAddress: ShippingAddress;
+  savedAt: number;
+}
+
+const BUYER_PROFILE_KEY = "gb:device:v1:buyer_profile";
+
+export function saveBuyerProfileOnDevice(
+  profile: Omit<DeviceBuyerProfile, "savedAt">
+): void {
+  const payload: DeviceBuyerProfile = {
+    ...profile,
+    savedAt: Date.now(),
+  };
+  safeSetItem(BUYER_PROFILE_KEY, JSON.stringify(payload));
+}
+
+export function loadBuyerProfileOnDevice(): DeviceBuyerProfile | null {
+  const raw = safeGetItem(BUYER_PROFILE_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as DeviceBuyerProfile;
+  } catch {
+    safeRemoveItem(BUYER_PROFILE_KEY);
+    return null;
+  }
+}
+
+// ----------------------------------------------------------------------------
 // 2. Buyer's Recent Order Receipts on Device (Zero-Anxiety Recovery Banner)
 // ----------------------------------------------------------------------------
 

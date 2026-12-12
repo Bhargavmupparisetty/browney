@@ -44,31 +44,11 @@ export function GoogleColorLogo({ className = "h-4 w-4" }: { className?: string 
 }
 
 /**
- * Soft Animated Top Ambient Aurora Banner over pure `#FFFFFF` canvas.
+ * Flat clean background placeholder (removed pastel aurora blobs and dot grid
+ * for a calm, product-first monochrome aesthetic across all pages).
  */
 export function TopAmbientAurora() {
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-80 overflow-hidden"
-    >
-      <div className="animate-aurora absolute -top-28 left-[8%] h-64 w-96 rounded-full bg-sky-200/45 blur-3xl" />
-      <div className="animate-aurora-delayed absolute -top-24 right-[10%] h-64 w-96 rounded-full bg-emerald-200/40 blur-3xl" />
-      <div className="animate-aurora absolute -top-32 left-[40%] h-56 w-80 rounded-full bg-indigo-200/35 blur-3xl" />
-      <div
-        className="absolute inset-0 opacity-[0.28]"
-        style={{
-          backgroundImage:
-            "radial-gradient(#94A3B8 0.85px, transparent 0.85px)",
-          backgroundSize: "20px 20px",
-          maskImage:
-            "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0) 85%)",
-          WebkitMaskImage:
-            "linear-gradient(to bottom, rgba(0,0,0,0.65) 0%, rgba(0,0,0,0) 85%)",
-        }}
-      />
-    </div>
-  );
+  return null;
 }
 
 const MARQUEE_ITEMS = [

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { StorefrontClient } from "@/components/storefront/StorefrontClient";
-import { capabilities } from "@/config/env";
+import { capabilities, env } from "@/config/env";
 import { listSellerProducts } from "@/modules/products/product.service";
 import { listPublicQna } from "@/modules/qna/qna.service";
 import { listSellerVerifiedReviews } from "@/modules/reviews/review.service";
@@ -24,11 +24,30 @@ export async function generateMetadata({
     if (resolved.status !== "ACTIVE") {
       return { title: "Storefront — Gloombook" };
     }
+    const description =
+      resolved.seller.bio ||
+      `Explore products & verified buyer reviews from ${resolved.seller.businessName} on Gloombook.`;
+    const ogImage = resolved.seller.logoUrl
+      ? resolved.seller.logoUrl.startsWith("http")
+        ? resolved.seller.logoUrl
+        : `${env.appUrl}${resolved.seller.logoUrl}`
+      : undefined;
+
     return {
       title: `${resolved.seller.businessName} — Gloombook`,
-      description:
-        resolved.seller.bio ||
-        `Explore products & verified buyer reviews from ${resolved.seller.businessName} on Gloombook.`,
+      description,
+      openGraph: {
+        title: `${resolved.seller.businessName} — Gloombook`,
+        description,
+        type: "website",
+        ...(ogImage ? { images: [{ url: ogImage }] } : {}),
+      },
+      twitter: {
+        card: ogImage ? "summary_large_image" : "summary",
+        title: `${resolved.seller.businessName} — Gloombook`,
+        description,
+        ...(ogImage ? { images: [ogImage] } : {}),
+      },
     };
   } catch {
     return { title: "Gloombook Storefront" };

@@ -2,21 +2,32 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { onAuthStateChanged } from "firebase/auth";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowRight,
   faBolt,
   faBoxOpen,
+  faChevronLeft,
+  faChevronRight,
   faCircleCheck,
   faCircleQuestion,
   faComments,
+  faEnvelope,
   faGlobe,
   faLayerGroup,
+  faLocationDot,
+  faMagnifyingGlass,
+  faPhone,
   faQrcode,
   faReceipt,
+  faRightFromBracket,
   faShieldHalved,
   faStar,
+  faStore,
   faTruckFast,
+  faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import {
   faInstagram,
@@ -25,13 +36,22 @@ import {
 } from "@fortawesome/free-brands-svg-icons";
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { AskQuestionModal } from "@/components/storefront/AskQuestionModal";
-import { CheckoutModal } from "@/components/storefront/CheckoutModal";
+import { BuyerOrdersDrawer } from "@/components/storefront/BuyerOrdersDrawer";
+import { PushSubscribeButton } from "@/components/storefront/PushSubscribeButton";
+import { ReportStoreModal } from "@/components/storefront/ReportStoreModal";
+import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import {
   getRecentOrdersForStore,
   saveDeviceStorefrontSnapshot,
   type DeviceRecentOrder,
 } from "@/lib/cache/device-cache";
+import {
+  getClientAuth,
+  isFirebaseClientConfigured,
+  signInWithGooglePopup,
+  signOutFirebaseClient,
+} from "@/lib/firebase/client";
 import { describeSellerPresence, formatInr, formatIstDateTime } from "@/lib/time";
 import type {
   Product,
@@ -69,11 +89,63 @@ export function StorefrontClient({
   publicQna,
   reviews,
 }: StorefrontClientProps) {
-  const [selectedProductForBuy, setSelectedProductForBuy] =
-    useState<Product | null>(null);
+  const router = useRouter();
   const [selectedProductForQna, setSelectedProductForQna] =
     useState<Product | null>(null);
   const [recentOrders, setRecentOrders] = useState<DeviceRecentOrder[]>([]);
+  const [showShareQr, setShowShareQr] = useState(false);
+  const [showReportStore, setShowReportStore] = useState(false);
+  const [showOrdersDrawer, setShowOrdersDrawer] = useState(false);
+  const [buyerUser, setBuyerUser] = useState<{
+    name: string;
+    email: string;
+    photoURL: string | null;
+  } | null>(null);
+  const [buyerMenuOpen, setBuyerMenuOpen] = useState(false);
+  const [signingInBuyer, setSigningInBuyer] = useState(false);
+
+  useEffect(() => {
+    if (!isFirebaseClientConfigured()) return;
+    try {
+      const auth = getClientAuth();
+      return onAuthStateChanged(auth, (user) => {
+        if (user) {
+          setBuyerUser({
+            name: user.displayName || user.email?.split("@")[0] || "Account",
+            email: user.email || "",
+            photoURL: user.photoURL,
+          });
+        } else {
+          setBuyerUser(null);
+        }
+      });
+    } catch {
+      // Non-fatal if client auth cannot initialize
+    }
+  }, []);
+
+  async function handleBuyerSignIn() {
+    setSigningInBuyer(true);
+    try {
+      await signInWithGooglePopup();
+    } catch {
+      // Popup closed or blocked in in-app WebView
+    } finally {
+      setSigningInBuyer(false);
+    }
+  }
+  const [catalogFilter, setCatalogFilter] = useState<
+    "ALL" | "IN_STOCK" | "DELIVERABLE" | "PICKUP"
+  >("ALL");
+  const [catalogSort, setCatalogSort] = useState<
+    "NEWEST" | "PRICE_ASC" | "PRICE_DESC"
+  >("NEWEST");
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const [expandedDescIds, setExpandedDescIds] = useState<Record<string, boolean>>({});
+  const [activePhotoIdxByProd, setActivePhotoIdxByProd] = useState<
+    Record<string, number>
+  >({});
+  const [swipeStartX, setSwipeStartX] = useState<number | null>(null);
 
   useEffect(() => {
     saveDeviceStorefrontSnapshot(seller.slug, {
@@ -93,6 +165,38 @@ export function StorefrontClient({
   const socialEntries = Object.entries(seller.socialLinks || {}).filter(
     ([, val]) => Boolean(val && val.trim())
   );
+
+  const normalizedQuery = catalogQuery.trim().toLowerCase();
+  const visibleProducts = products
+    .filter((p) => {
+      const avail = p.inStock && (p.stockCount === null || p.stockCount > 0);
+      if (catalogFilter === "IN_STOCK" && !avail) return false;
+      if (
+        catalogFilter === "DELIVERABLE" &&
+        p.productType !== "PHYSICAL" &&
+        p.productType !== "BOTH"
+      )
+        return false;
+      if (
+        catalogFilter === "PICKUP" &&
+        p.productType !== "PICKUP" &&
+        p.productType !== "BOTH"
+      )
+        return false;
+      if (normalizedQuery) {
+        return (
+          p.title.toLowerCase().includes(normalizedQuery) ||
+          p.description.toLowerCase().includes(normalizedQuery)
+        );
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (catalogSort === "PRICE_ASC") return a.priceInr - b.priceInr;
+      if (catalogSort === "PRICE_DESC") return b.priceInr - a.priceInr;
+      return 0;
+    });
 
   return (
     <div className="relative isolate min-h-screen overflow-hidden bg-white text-[#0F172A]">
@@ -128,106 +232,133 @@ export function StorefrontClient({
         </div>
       )}
 
-      <div className="mx-auto max-w-5xl px-6 py-10 sm:px-8 sm:py-14">
-        {/* Clean White Header with Morning Brief Typography & Animated Live Presence */}
-        <header className="animate-fade-up border-b border-slate-200/80 pb-10">
-          <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
-            <div className="max-w-2xl">
-              {/* Live Seller Presence Pill with Animated Radar Ping */}
-              <div className="mb-4 inline-flex items-center gap-2.5 rounded-full border border-slate-200/80 bg-white/90 px-3.5 py-1.5 text-xs shadow-2xs backdrop-blur-xs">
-                <span className="relative flex h-2.5 w-2.5">
-                  {presence.statusTone === "live" && (
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                  )}
-                  <span
-                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${
-                      presence.statusTone === "live"
-                        ? "bg-emerald-600"
-                        : presence.statusTone === "quiet"
-                          ? "bg-amber-500"
-                          : "bg-slate-400"
-                    }`}
-                  />
-                </span>
-                <span className="font-medium text-[#0F172A]">
-                  {presence.headline}
-                </span>
-                <span className="hidden text-[#475569] sm:inline">
-                  · {presence.subline}
-                </span>
+      <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
+        {/* Ultra-Minimal Single-Line Store Header (Products Immediately Above the Fold) */}
+        <header className="mb-5 flex items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {seller.logoUrl ? (
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200/90 bg-white p-0.5 sm:h-9 sm:w-9">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={seller.logoUrl}
+                  alt={`${seller.businessName} logo`}
+                  className="h-full w-full object-contain"
+                />
               </div>
-
-              <h1 className="font-display-brief text-4xl font-bold text-[#0F172A] sm:text-5xl">
-                {seller.businessName}
-              </h1>
-
-              {seller.bio && (
-                <p className="mt-3.5 text-base leading-relaxed text-[#475569] sm:text-lg">
-                  {seller.bio}
-                </p>
-              )}
-
-              {seller.goals && (
-                <div className="mt-4 inline-flex items-center gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-4 py-2.5 text-sm text-[#475569]">
-                  <FontAwesomeIcon
-                    icon={faTruckFast}
-                    className="h-3.5 w-3.5 shrink-0 text-[#0F172A]"
-                  />
-                  <span>{seller.goals}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Trust Properties & Brand Social Links */}
-            <div className="shrink-0 space-y-3">
-              <div className="flex flex-wrap gap-2">
-                {seller.reviewCount > 0 ? (
-                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-sm font-medium text-[#0F172A] shadow-2xs">
-                    <FontAwesomeIcon
-                      icon={faStar}
-                      className="h-3.5 w-3.5 text-amber-400"
-                    />
-                    <span className="font-mono-tabular font-semibold">
-                      {seller.ratingAvg.toFixed(1)}
-                    </span>
-                    <span className="text-xs text-[#475569]">
-                      ({seller.reviewCount} verified)
-                    </span>
-                  </div>
-                ) : (
-                  <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3.5 py-2 text-xs font-medium text-emerald-800">
-                    <FontAwesomeIcon
-                      icon={faShieldHalved}
-                      className="h-3.5 w-3.5 text-emerald-600"
-                    />
-                    <span>Direct UPI · UTR Verified</span>
-                  </div>
-                )}
+            ) : (
+              <div className="font-display-brief flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-sm font-bold text-white sm:h-9 sm:w-9">
+                {seller.businessName.charAt(0).toUpperCase()}
               </div>
+            )}
+            <h1 className="font-display-brief min-w-0 truncate text-base font-bold text-[#0F172A] sm:text-lg">
+              {seller.businessName}
+            </h1>
+          </div>
 
-              {socialEntries.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {socialEntries.map(([platform, rawUrl]) => {
-                    const href = rawUrl.startsWith("http")
-                      ? rawUrl
-                      : `https://${rawUrl.replace(/^@/, "instagram.com/")}`;
-                    const { icon, accentClass } = socialIconForPlatform(platform);
-                    return (
-                      <a
-                        key={platform}
-                        href={href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="group inline-flex items-center gap-2 rounded-xl border border-slate-200/80 bg-white px-3.5 py-2 text-xs font-medium capitalize text-[#0F172A] shadow-2xs transition-all hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-xs"
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={() => setShowShareQr(true)}
+              aria-label="Store QR"
+              title="Store QR"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/90 bg-white text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50"
+            >
+              <FontAwesomeIcon icon={faQrcode} className="h-3.5 w-3.5" />
+            </button>
+
+            <PushSubscribeButton
+              sellerId={seller.id}
+              businessName={seller.businessName}
+              iconOnly
+            />
+
+            <div className="relative">
+              {buyerUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setBuyerMenuOpen((prev) => !prev)}
+                    aria-label="Buyer menu"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white p-0.5 pr-2.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50"
+                  >
+                    {buyerUser.photoURL ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={buyerUser.photoURL}
+                        alt={buyerUser.name}
+                        referrerPolicy="no-referrer"
+                        className="h-6 w-6 rounded-full object-cover"
+                      />
+                    ) : (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#0F172A] text-[10px] font-semibold text-white">
+                        {buyerUser.name.charAt(0).toUpperCase()}
+                      </span>
+                    )}
+                    <span className="hidden max-w-[80px] truncate sm:inline">
+                      {buyerUser.name.split(" ")[0]}
+                    </span>
+                  </button>
+                  {buyerMenuOpen && (
+                    <div className="absolute right-0 z-40 mt-2 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-lg shadow-slate-900/10">
+                      <div className="rounded-xl bg-[#FAFAFC] px-3 py-2">
+                        <p className="truncate text-xs font-semibold text-[#0F172A]">
+                          {buyerUser.name}
+                        </p>
+                        <p className="truncate text-[11px] text-[#64748B]">
+                          {buyerUser.email}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBuyerMenuOpen(false);
+                          setShowOrdersDrawer(true);
+                        }}
+                        className="mt-1 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-[#0F172A] hover:bg-slate-50"
                       >
                         <FontAwesomeIcon
-                          icon={icon}
-                          className={`h-3.5 w-3.5 transition-transform duration-300 group-hover:scale-115 ${accentClass}`}
+                          icon={faReceipt}
+                          className="h-3.5 w-3.5 text-[#52525B]"
                         />
-                        <span>{platform}</span>
-                      </a>
-                    );
-                  })}
+                        My Orders
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setBuyerMenuOpen(false);
+                          await signOutFirebaseClient();
+                          setBuyerUser(null);
+                        }}
+                        className="mt-0.5 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+                      >
+                        <FontAwesomeIcon
+                          icon={faRightFromBracket}
+                          className="h-3.5 w-3.5"
+                        />
+                        Sign Out
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowOrdersDrawer(true)}
+                    aria-label="My Orders"
+                    title="My Orders"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-200/90 bg-white text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50"
+                  >
+                    <FontAwesomeIcon icon={faReceipt} className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={signingInBuyer}
+                    onClick={handleBuyerSignIn}
+                    className="inline-flex h-8 items-center rounded-full border border-slate-200/90 bg-white px-3 text-xs font-medium text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+                  >
+                    {signingInBuyer ? "..." : "Sign In"}
+                  </button>
                 </div>
               )}
             </div>
@@ -235,317 +366,378 @@ export function StorefrontClient({
         </header>
 
         {/* =====================================================================
-            SECTION 1: PRODUCTS (With Clear Property Chips & Micro-Animations)
+            SECTION 1: PRODUCTS
             ===================================================================== */}
-        <section className="py-12">
-          <div className="mb-7 flex items-baseline justify-between">
-            <div className="group flex items-center gap-2.5">
-              <FontAwesomeIcon
-                icon={faBoxOpen}
-                className="h-5 w-5 text-[#0F172A] transition-transform duration-300 group-hover:scale-125"
-              />
-              <h2 className="font-display-brief text-2xl font-bold text-[#0F172A] sm:text-3xl">
-                Products
-              </h2>
-            </div>
-            <span className="font-mono-tabular rounded-full bg-[#F5F5F7] px-3 py-1 text-xs font-medium text-[#475569]">
-              {products.length} {products.length === 1 ? "item" : "items"}
-            </span>
+        <section className="py-6 sm:py-9">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
+            <h2 className="font-display-brief text-xl font-bold text-[#0F172A] sm:text-2xl">
+              Products
+            </h2>
+            {products.length > 0 && (
+              <span className="font-mono-tabular rounded-full bg-[#F5F5F7] px-3 py-1 text-xs font-medium text-[#475569]">
+                {visibleProducts.length} {visibleProducts.length === 1 ? "item" : "items"}
+              </span>
+            )}
           </div>
 
-          {products.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-12 text-center text-sm text-[#475569]">
-              New items are being added soon. Check back shortly.
+          {products.length >= 2 && (
+            <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex w-full gap-1 overflow-x-auto rounded-xl bg-[#F5F5F7] p-1 sm:inline-flex sm:w-auto">
+                {(
+                  [
+                    { id: "ALL", label: "All" },
+                    { id: "IN_STOCK", label: "In Stock" },
+                    { id: "DELIVERABLE", label: "Deliverable" },
+                    { id: "PICKUP", label: "Store Pickup" },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setCatalogFilter(tab.id)}
+                    className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                      catalogFilter === tab.id
+                        ? "bg-white text-[#0F172A] shadow-2xs"
+                        : "text-[#475569] hover:text-[#0F172A]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10 sm:w-52 sm:flex-initial">
+                  <FontAwesomeIcon
+                    icon={faMagnifyingGlass}
+                    className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
+                  />
+                  <input
+                    type="search"
+                    aria-label="Search products"
+                    value={catalogQuery}
+                    onChange={(e) => setCatalogQuery(e.target.value)}
+                    placeholder="Search items..."
+                    className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                  />
+                  {catalogQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setCatalogQuery("")}
+                      aria-label="Clear product search"
+                      className="text-[#64748B] hover:text-[#0F172A]"
+                    >
+                      <FontAwesomeIcon icon={faXmark} className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+
+                <select
+                  aria-label="Sort products"
+                  value={catalogSort}
+                  onChange={(e) =>
+                    setCatalogSort(
+                      e.target.value as "NEWEST" | "PRICE_ASC" | "PRICE_DESC"
+                    )
+                  }
+                  className="h-9 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+                >
+                  <option value="NEWEST">Sort: Newest</option>
+                  <option value="PRICE_ASC">Price: Low to High</option>
+                  <option value="PRICE_DESC">Price: High to Low</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {visibleProducts.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-200 bg-[#FAFAFC] px-6 py-12 text-center">
+              <FontAwesomeIcon
+                icon={faBoxOpen}
+                className="h-6 w-6 text-[#94A3B8]"
+              />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-[#0F172A]">
+                  {products.length === 0
+                    ? "No products listed yet"
+                    : "No products match your filter"}
+                </p>
+                <p className="text-xs text-[#64748B]">
+                  {products.length === 0
+                    ? "Get notified when new drops are added."
+                    : "Try clearing the search or choosing All."}
+                </p>
+              </div>
+              {products.length === 0 && (
+                <PushSubscribeButton
+                  sellerId={seller.id}
+                  businessName={seller.businessName}
+                />
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-7 sm:grid-cols-2 lg:grid-cols-3">
-              {products.map((product) => {
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 lg:gap-5">
+              {visibleProducts.map((product) => {
                 const isAvailable =
                   product.inStock &&
                   (product.stockCount === null || product.stockCount > 0);
-                const itemFaqs = publicQna.filter(
-                  (q) => q.productId === product.id && q.answer
-                );
+                const gallery =
+                  product.imageUrls && product.imageUrls.length > 0
+                    ? product.imageUrls.slice(0, 3)
+                    : [product.imageUrl];
+                const rawIdx = activePhotoIdxByProd[product.id] ?? 0;
+                const photoIdx =
+                  rawIdx >= 0 && rawIdx < gallery.length ? rawIdx : 0;
+                const itemReviews = reviews.filter((r) => r.productId === product.id);
+                const itemAvgRating =
+                  itemReviews.length > 0
+                    ? (
+                        itemReviews.reduce((sum, r) => sum + r.rating, 0) /
+                        itemReviews.length
+                      ).toFixed(1)
+                    : null;
+                const deliveryLabel =
+                  product.productType === "PICKUP"
+                    ? "Store Pickup"
+                    : product.productType === "BOTH"
+                      ? "Delivery / Pickup"
+                      : product.productType === "DIGITAL"
+                        ? "Digital"
+                        : "Deliverable";
 
                 return (
-                  <article
+                  <Link
                     key={product.id}
-                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200/80 bg-white transition-all duration-300 hover:-translate-y-1 hover:border-slate-300 hover:shadow-xl hover:shadow-slate-900/[0.06]"
+                    href={`/gloombook/${seller.slug}/${product.id}`}
+                    prefetch
+                    className="group flex flex-col overflow-hidden rounded-xl border border-[#E4E4E7] bg-white transition-colors hover:border-[#111111]/40"
                   >
-                    <div>
-                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F5F5F7]">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={product.imageUrl}
-                          alt={product.title}
-                          className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-                        />
-                        <div className="absolute top-3 left-3 flex flex-wrap gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-white/95 px-2.5 py-1 text-[11px] font-medium text-[#0F172A] shadow-xs backdrop-blur-xs">
+                    <div
+                      className="relative aspect-square w-full overflow-hidden bg-white p-2 sm:p-3"
+                      onTouchStart={(e) => {
+                        if (gallery.length > 1) {
+                          setSwipeStartX(e.touches[0]?.clientX ?? null);
+                        }
+                      }}
+                      onTouchEnd={(e) => {
+                        if (gallery.length <= 1 || swipeStartX === null) return;
+                        const endX = e.changedTouches[0]?.clientX ?? swipeStartX;
+                        const delta = endX - swipeStartX;
+                        setSwipeStartX(null);
+                        if (Math.abs(delta) > 40) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setActivePhotoIdxByProd((prev) => ({
+                            ...prev,
+                            [product.id]:
+                              delta < 0
+                                ? (photoIdx + 1) % gallery.length
+                                : (photoIdx - 1 + gallery.length) % gallery.length,
+                          }));
+                        }
+                      }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={gallery[photoIdx]!}
+                        alt={product.title}
+                        className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.03]"
+                      />
+                      {gallery.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            aria-label="Previous product photo"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setActivePhotoIdxByProd((prev) => ({
+                                ...prev,
+                                [product.id]:
+                                  (photoIdx - 1 + gallery.length) %
+                                  gallery.length,
+                              }));
+                            }}
+                            className="absolute top-1/2 left-1.5 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#111111] shadow-xs sm:group-hover:flex"
+                          >
                             <FontAwesomeIcon
-                              icon={
-                                product.productType === "DIGITAL"
-                                  ? faBolt
-                                  : faTruckFast
-                              }
-                              className={`h-3 w-3 ${
-                                product.productType === "DIGITAL"
-                                  ? "text-amber-500"
-                                  : "text-sky-600"
-                              }`}
+                              icon={faChevronLeft}
+                              className="h-2.5 w-2.5"
                             />
-                            {product.productType === "DIGITAL"
-                              ? "Instant Digital"
-                              : "Courier Delivery"}
-                          </span>
-
-                          {product.stockCount === 1 && isAvailable && (
-                            <span className="inline-flex items-center gap-1 rounded-lg bg-[#0F172A]/90 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs backdrop-blur-xs">
-                              <FontAwesomeIcon
-                                icon={faLayerGroup}
-                                className="h-2.5 w-2.5 text-emerald-400"
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Next product photo"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setActivePhotoIdxByProd((prev) => ({
+                                ...prev,
+                                [product.id]: (photoIdx + 1) % gallery.length,
+                              }));
+                            }}
+                            className="absolute top-1/2 right-1.5 hidden h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#111111] shadow-xs sm:group-hover:flex"
+                          >
+                            <FontAwesomeIcon
+                              icon={faChevronRight}
+                              className="h-2.5 w-2.5"
+                            />
+                          </button>
+                          <div className="absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/40 px-1.5 py-0.5">
+                            {gallery.map((_, idx) => (
+                              <span
+                                key={idx}
+                                className={`h-1 rounded-full transition-all ${
+                                  idx === photoIdx
+                                    ? "w-2.5 bg-white"
+                                    : "w-1 bg-white/60"
+                                }`}
                               />
-                              1 of 1 Exclusive
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="p-5">
-                        <div className="flex items-start justify-between gap-3">
-                          <h3 className="font-display-brief text-lg font-bold text-[#0F172A]">
-                            {product.title}
-                          </h3>
-                          <span className="font-mono-tabular shrink-0 rounded-lg bg-[#F5F5F7] px-2.5 py-1 text-base font-bold text-[#0F172A]">
-                            {formatInr(product.priceInr)}
-                          </span>
-                        </div>
-
-                        <p className="mt-2.5 text-sm leading-relaxed text-[#475569]">
-                          {product.description}
-                        </p>
-
-                        {/* Explicit Scannable Card Property Chips */}
-                        <div className="mt-4 flex flex-wrap gap-1.5 border-t border-slate-100 pt-3.5 text-[11px] font-medium text-[#475569]">
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-[#F8FAFC] px-2.5 py-1 ring-1 ring-slate-200/70">
-                            <FontAwesomeIcon
-                              icon={faQrcode}
-                              className="h-2.5 w-2.5 text-emerald-600"
-                            />
-                            0% Fee UPI
-                          </span>
-
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-[#F8FAFC] px-2.5 py-1 ring-1 ring-slate-200/70">
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                isAvailable ? "bg-emerald-500" : "bg-slate-400"
-                              }`}
-                            />
-                            {isAvailable
-                              ? product.stockCount !== null
-                                ? `${product.stockCount} in stock`
-                                : "In stock"
-                              : "Sold out"}
-                          </span>
-
-                          <span className="inline-flex items-center gap-1 rounded-lg bg-[#F8FAFC] px-2.5 py-1 ring-1 ring-slate-200/70">
-                            <FontAwesomeIcon
-                              icon={faShieldHalved}
-                              className="h-2.5 w-2.5 text-indigo-600"
-                            />
-                            UTR Receipt
-                          </span>
-                        </div>
-
-                        {itemFaqs.length > 0 && (
-                          <div className="mt-3.5 space-y-2 rounded-xl bg-[#F8FAFC] p-3 text-xs leading-relaxed">
-                            {itemFaqs.slice(0, 2).map((faq) => (
-                              <div key={faq.id}>
-                                <p className="font-medium text-[#0F172A]">
-                                  Q: {faq.question}
-                                </p>
-                                <p className="text-[#475569]">A: {faq.answer}</p>
-                              </div>
                             ))}
                           </div>
-                        )}
-                      </div>
+                        </>
+                      )}
                     </div>
 
-                    {/* Slim Apple-Style Rectangular Rounded Action Buttons */}
-                    <div className="space-y-2 px-5 pb-5">
-                      {isAvailable ? (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedProductForBuy(product)}
-                          className="group/btn flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white shadow-2xs transition-all hover:bg-[#1E293B] active:scale-[0.99] sm:text-sm"
-                        >
-                          <span>Buy Now · {formatInr(product.priceInr)}</span>
+                    <div className="flex flex-1 flex-col gap-1 border-t border-[#F4F4F5] p-3">
+                      <h3 className="line-clamp-2 text-xs font-medium leading-snug text-[#111111] sm:text-sm">
+                        {product.title}
+                      </h3>
+
+                      {itemAvgRating && (
+                        <div className="flex items-center gap-1 text-[11px] text-[#52525B]">
                           <FontAwesomeIcon
-                            icon={faArrowRight}
-                            className="h-3 w-3 transition-transform duration-300 group-hover/btn:translate-x-1"
+                            icon={faStar}
+                            className="h-2.5 w-2.5 text-amber-400"
                           />
-                        </button>
-                      ) : (
-                        <div className="flex h-9 w-full items-center justify-center rounded-lg bg-[#F5F5F7] px-4 text-xs font-medium text-[#64748B] sm:text-sm">
-                          Sold Out
+                          <span className="font-medium text-[#111111]">
+                            {itemAvgRating}
+                          </span>
+                          <span>({itemReviews.length})</span>
                         </div>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => setSelectedProductForQna(product)}
-                        className="group/qna flex h-8.5 w-full items-center justify-center gap-2 rounded-lg bg-[#F5F5F7] px-4 text-xs font-medium text-[#0F172A] transition-all hover:bg-[#E8E8ED] active:scale-[0.99]"
-                      >
-                        <FontAwesomeIcon
-                          icon={faComments}
-                          className="h-3.5 w-3.5 text-[#475569] transition-transform duration-300 group-hover/qna:scale-120"
-                        />
-                        <span>Ask a Question</span>
-                      </button>
+                      <p className="font-mono-tabular mt-auto pt-0.5 text-sm font-bold text-[#111111] sm:text-base">
+                        {formatInr(product.priceInr)}
+                      </p>
+
+                      <p className="truncate text-[11px] text-[#52525B]">
+                        {deliveryLabel} ·{" "}
+                        {isAvailable
+                          ? product.stockCount === 1
+                            ? "1 left"
+                            : "In stock"
+                          : "Sold out"}
+                      </p>
                     </div>
-                  </article>
+                  </Link>
                 );
               })}
             </div>
           )}
         </section>
 
-        {/* =====================================================================
-            SECTION 2: VERIFIED REVIEWS
-            ===================================================================== */}
-        <section className="border-t border-slate-200/80 py-12">
-          <div className="mb-7 flex flex-wrap items-baseline justify-between gap-2">
-            <div className="group flex items-start gap-2.5">
-              <FontAwesomeIcon
-                icon={faCircleCheck}
-                className="mt-1.5 h-5 w-5 text-emerald-600 transition-transform duration-300 group-hover:scale-125"
+        {/* Quiet Store Info & Legal Footer */}
+        <footer className="mt-10 space-y-3 border-t border-slate-200/80 pt-6 text-xs text-[#64748B]">
+          {seller.bio && (
+            <p className="max-w-xl text-[#475569]">{seller.bio}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span
+              suppressHydrationWarning
+              className="inline-flex items-center gap-1.5 text-[#475569]"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  presence.statusTone === "live"
+                    ? "bg-emerald-500"
+                    : presence.statusTone === "quiet"
+                      ? "bg-amber-500"
+                      : "bg-slate-400"
+                }`}
               />
-              <div>
-                <h2 className="font-display-brief text-2xl font-bold text-[#0F172A] sm:text-3xl">
-                  Verified Reviews
-                </h2>
-                <p className="mt-0.5 text-sm text-[#475569]">
-                  Submitted exclusively by buyers with confirmed UPI purchases.
-                </p>
-              </div>
-            </div>
-            <span className="font-mono-tabular rounded-full bg-[#F5F5F7] px-3 py-1 text-xs font-medium text-[#475569]">
-              {reviews.length} {reviews.length === 1 ? "review" : "reviews"}
+              {presence.headline}
             </span>
-          </div>
-
-          {reviews.length === 0 ? (
-            <p className="text-sm text-[#64748B]">No verified buyer reviews yet.</p>
-          ) : (
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-              {reviews.map((rev) => (
-                <article
-                  key={rev.id}
-                  className="group rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-6 transition-all duration-300 hover:-translate-y-0.5 hover:bg-white hover:shadow-lg hover:shadow-slate-900/[0.04]"
+            {seller.contactPhone && seller.showPhonePublicly !== false && (
+              <a
+                href={`tel:+91${seller.contactPhone}`}
+                className="font-mono-tabular hover:text-[#0F172A] hover:underline"
+              >
+                +91 {seller.contactPhone}
+              </a>
+            )}
+            {seller.contactEmail && (
+              <a
+                href={`mailto:${seller.contactEmail}`}
+                className="hover:text-[#0F172A] hover:underline"
+              >
+                {seller.contactEmail}
+              </a>
+            )}
+            {seller.shopLocation && (
+              <span className="inline-flex items-center gap-1">
+                <span>{seller.shopLocation}</span>
+                {seller.shopMapUrl && (
+                  <a
+                    href={seller.shopMapUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-[#0F172A] underline"
+                  >
+                    Map
+                  </a>
+                )}
+              </span>
+            )}
+            {socialEntries.map(([platform, rawUrl]) => {
+              const href = rawUrl.startsWith("http")
+                ? rawUrl
+                : `https://${rawUrl.replace(/^@/, "instagram.com/")}`;
+              return (
+                <a
+                  key={platform}
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="capitalize hover:text-[#0F172A] hover:underline"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1">
-                      {Array.from({ length: 5 }).map((_, idx) => (
-                        <FontAwesomeIcon
-                          key={idx}
-                          icon={faStar}
-                          className={`h-3.5 w-3.5 ${
-                            idx < rev.rating ? "text-amber-400" : "text-slate-200"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-600/20">
-                      <FontAwesomeIcon
-                        icon={faCircleCheck}
-                        className="h-3 w-3 transition-transform duration-300 group-hover:scale-110"
-                      />
-                      Verified Buyer
-                    </span>
-                  </div>
-
-                  <p className="mt-3.5 text-sm leading-relaxed text-[#0F172A]">
-                    &ldquo;{rev.comment}&rdquo;
-                  </p>
-
-                  <div className="mt-4 flex items-center justify-between border-t border-slate-200/70 pt-3 text-xs text-[#475569]">
-                    <span>
-                      <strong className="font-medium text-[#0F172A]">
-                        {rev.buyerName}
-                      </strong>{" "}
-                      · {rev.productTitle}
-                    </span>
-                    <span className="font-mono-tabular text-[11px] text-[#64748B]">
-                      {formatIstDateTime(rev.createdAt).split(",")[0]}
-                    </span>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* =====================================================================
-            SECTION 3: BUYER Q&A
-            ===================================================================== */}
-        <section className="border-t border-slate-200/80 py-12">
-          <div className="group mb-7 flex items-start gap-2.5">
-            <FontAwesomeIcon
-              icon={faCircleQuestion}
-              className="mt-1.5 h-5 w-5 text-sky-600 transition-transform duration-300 group-hover:scale-125"
-            />
-            <div>
-              <h2 className="font-display-brief text-2xl font-bold text-[#0F172A] sm:text-3xl">
-                Questions &amp; Answers
-              </h2>
-              <p className="mt-0.5 text-sm text-[#475569]">
-                Helpful answers published by {seller.businessName}.
-              </p>
+                  {platform}
+                </a>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+            <span>Powered by Gloombook</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link href="/terms" className="hover:text-[#0F172A]">
+                Terms
+              </Link>
+              <Link href="/privacy" className="hover:text-[#0F172A]">
+                Privacy
+              </Link>
+              <button
+                type="button"
+                onClick={() => setShowReportStore(true)}
+                className="hover:text-red-600"
+              >
+                Report Store
+              </button>
+              <Link href="/" className="font-medium text-[#0F172A] hover:underline">
+                Create Your Storefront →
+              </Link>
             </div>
           </div>
-
-          {publicQna.length === 0 ? (
-            <p className="text-sm text-[#64748B]">
-              Have a question about sizing, delivery, or details? Tap &ldquo;Ask a
-              Question&rdquo; on any product above.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-200/80 overflow-hidden rounded-2xl border border-slate-200/80 bg-white">
-              {publicQna.map((item) => (
-                <div
-                  key={item.id}
-                  className="p-6 transition-colors hover:bg-[#FAFAFC]"
-                >
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-[#475569]">
-                    <FontAwesomeIcon icon={faBoxOpen} className="h-2.5 w-2.5" />
-                    {item.productTitle}
-                  </span>
-                  <p className="font-display-brief mt-2 text-base font-bold text-[#0F172A]">
-                    {item.question}
-                  </p>
-                  <p className="mt-1.5 text-sm leading-relaxed text-[#475569]">
-                    {item.answer}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <footer className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/80 pt-6 text-xs text-[#64748B]">
-          <span>Powered by Gloombook · Zero-Commission Storefront</span>
-          <Link href="/" className="font-medium text-[#0F172A] hover:underline">
-            Create Your Storefront →
-          </Link>
         </footer>
       </div>
 
-      {selectedProductForBuy && (
-        <CheckoutModal
+      {showOrdersDrawer && (
+        <BuyerOrdersDrawer onClose={() => setShowOrdersDrawer(false)} />
+      )}
+
+      {showReportStore && (
+        <ReportStoreModal
           seller={seller}
-          product={selectedProductForBuy}
-          onClose={() => setSelectedProductForBuy(null)}
+          onClose={() => setShowReportStore(false)}
         />
       )}
 
@@ -555,6 +747,36 @@ export function StorefrontClient({
           product={selectedProductForQna}
           onClose={() => setSelectedProductForQna(null)}
         />
+      )}
+
+      {showShareQr && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="w-full max-w-full overflow-hidden rounded-t-2xl border border-slate-200 bg-white p-5 shadow-xl sm:max-w-sm sm:rounded-2xl">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#64748B]">
+                  Share Storefront
+                </p>
+                <h2 className="font-display-brief truncate text-base font-bold text-[#0F172A]">
+                  {seller.businessName}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareQr(false)}
+                className="shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium text-[#475569] hover:bg-slate-100 hover:text-[#0F172A]"
+              >
+                Close
+              </button>
+            </div>
+            <StorefrontQrCard
+              slug={seller.slug}
+              businessName={seller.businessName}
+              logoUrl={seller.logoUrl}
+              compact
+            />
+          </div>
+        </div>
       )}
     </div>
   );

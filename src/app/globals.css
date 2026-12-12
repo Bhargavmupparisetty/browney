@@ -2,20 +2,20 @@
 
 :root {
   --bg-canvas: #FFFFFF;
-  --bg-subtle: #F5F5F7;
-  --bg-muted: #F8FAFC;
-  --ink-heading: #0F172A;
-  --ink-body: #475569;
-  --border-subtle: #E2E8F0;
-  --btn-primary: #0F172A;
-  --btn-primary-hover: #1E293B;
+  --bg-subtle: #F4F4F5;
+  --bg-muted: #FAFAFA;
+  --ink-heading: #111111;
+  --ink-body: #52525B;
+  --border-subtle: #E4E4E7;
+  --btn-primary: #111111;
+  --btn-primary-hover: #27272A;
   --accent-verified: #15803D;
 }
 
 @layer base {
   html {
     background-color: #FFFFFF;
-    color: #0F172A;
+    color: #111111;
     font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -24,15 +24,25 @@
 
   body {
     background-color: #FFFFFF;
-    color: #0F172A;
+    color: #111111;
     line-height: 1.6;
+  }
+
+  /* Layered base rule so Tailwind v4 h-* / w-* utilities control icon size cleanly */
+  .svg-inline--fa {
+    box-sizing: content-box;
+    display: inline-block;
+    height: 1em;
+    overflow: visible;
+    vertical-align: -0.125em;
+    width: auto;
   }
 }
 
 .font-display-brief {
-  font-family: var(--font-display), -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: -0.025em;
-  line-height: 1.14;
+  line-height: 1.15;
 }
 
 .font-sans-body {

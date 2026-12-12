@@ -1,6 +1,10 @@
 [
   {
-    "AllowedOrigins": ["http://localhost:3000"],
+    "AllowedOrigins": [
+      "http://localhost:3000",
+      "https://gloombook.com",
+      "https://www.gloombook.com"
+    ],
     "AllowedMethods": ["GET", "PUT", "HEAD"],
     "AllowedHeaders": ["Content-Type"],
     "ExposeHeaders": ["ETag"],

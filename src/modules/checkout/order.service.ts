@@ -23,10 +23,13 @@ import { getSellerSecrets } from "@/modules/sellers/seller.service";
 import {
   checkoutIntentInputSchema,
   createOrderInputSchema,
+  getLinkedTelegramChats,
+  normalizeTelegramPrefs,
   type CheckoutIntent,
   type Order,
   type Product,
   type SellerProfile,
+  type TelegramMessageRef,
 } from "@/types/domain";
 
 /**
@@ -55,19 +58,38 @@ export async function createCheckoutIntent(rawInput: unknown): Promise<{
     throw new AppError("NOT_FOUND", "Product or storefront no longer exists.", 404);
   }
 
+  const seller = sellerSnap.data() as SellerProfile;
+  if (seller.suspended) {
+    throw new AppError(
+      "FORBIDDEN",
+      "This storefront is currently unavailable for orders.",
+      403
+    );
+  }
+
   const product = productSnap.data() as Product;
+  const qty = Math.max(1, Math.min(20, input.quantity ?? 1));
   if (
     !product.inStock ||
-    (product.stockCount !== null && product.stockCount <= 0)
+    (product.stockCount !== null && product.stockCount < qty)
   ) {
     throw new AppError(
       "OUT_OF_STOCK",
-      "Sorry, this item just sold out.",
+      product.stockCount !== null && product.stockCount > 0
+        ? `Only ${product.stockCount} left in stock.`
+        : "Sorry, this item just sold out.",
       409
     );
   }
 
-  if (product.productType === "PHYSICAL" && !input.shippingAddress) {
+  const effectiveMode: "PHYSICAL" | "PICKUP" | "DIGITAL" =
+    product.productType === "BOTH"
+      ? input.fulfillmentMode === "PICKUP"
+        ? "PICKUP"
+        : "PHYSICAL"
+      : product.productType;
+
+  if (effectiveMode === "PHYSICAL" && !input.shippingAddress) {
     throw new AppError(
       "VALIDATION_ERROR",
       "Delivery address and 6-digit PIN code are required for physical goods.",
@@ -75,39 +97,74 @@ export async function createCheckoutIntent(rawInput: unknown): Promise<{
     );
   }
 
+  const allowedVariants = (product.variants || []).map((v) => v.trim()).filter(Boolean);
+  const selectedVariant = input.selectedVariant?.trim() || null;
+  if (allowedVariants.length > 0 && (!selectedVariant || !allowedVariants.includes(selectedVariant))) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Please select an available variant / size before continuing.",
+      422
+    );
+  }
+
+  const computedAmount = product.priceInr * qty;
   const intentId = randomUUID();
   const nowIso = new Date().toISOString();
   const buyerCity = input.shippingAddress
     ? `${input.shippingAddress.city} (${input.shippingAddress.pincode})`
-    : "Digital Delivery";
+    : effectiveMode === "PICKUP"
+      ? "Store Pickup"
+      : "Digital Delivery";
 
-  let telegramMessageId: number | null = null;
+  const telegramMessages: TelegramMessageRef[] = [];
+  const linkedChats = getLinkedTelegramChats(secrets);
+  const tgPrefs = normalizeTelegramPrefs(secrets?.telegramPrefs);
 
-  if (secrets?.telegramChatId) {
-    const pingRes = await sendTelegramMessage({
-      chatId: secrets.telegramChatId,
-      html: [
-        `👀 <b>Live Buyer at QR Screen</b>`,
-        `<b>${escapeTelegramHtml(input.buyerName)}</b> · ${escapeTelegramHtml(buyerCity)}`,
-        `Item: <b>${escapeTelegramHtml(product.title)}</b> (${formatInr(product.priceInr)})`,
-        `<i>Buyer just entered delivery details and is scanning your UPI QR now.</i>`,
-      ].join("\n"),
-    });
+  if (linkedChats.length > 0 && tgPrefs.liveBuyerPings) {
+    const itemLabel = [
+      `${qty > 1 ? `${qty}× ` : ""}${escapeTelegramHtml(product.title)}`,
+      selectedVariant ? `(${escapeTelegramHtml(selectedVariant)})` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
 
-    if (pingRes.ok && pingRes.messageId) {
-      telegramMessageId = pingRes.messageId;
+    const html = [
+      `👀 <b>Live Buyer at QR Screen</b>`,
+      `<b>${escapeTelegramHtml(input.buyerName)}</b> · ${escapeTelegramHtml(buyerCity)}`,
+      `Item: <b>${itemLabel}</b> (${formatInr(computedAmount)})`,
+      effectiveMode === "PICKUP"
+        ? `<i>Buyer selected Store Pickup and is scanning your UPI QR now.</i>`
+        : `<i>Buyer just entered delivery details and is scanning your UPI QR now.</i>`,
+    ].join("\n");
+
+    const results = await Promise.all(
+      linkedChats.map(async (recipient) => {
+        const pingRes = await sendTelegramMessage({
+          chatId: recipient.chatId,
+          html,
+        });
+        return pingRes.ok && pingRes.messageId
+          ? { chatId: recipient.chatId, messageId: pingRes.messageId }
+          : null;
+      })
+    );
+    for (const ref of results) {
+      if (ref) telegramMessages.push(ref);
     }
   }
+
+  const telegramMessageId = telegramMessages[0]?.messageId ?? null;
 
   const intent: CheckoutIntent = {
     id: intentId,
     sellerId: input.sellerId,
     productId: product.id,
     productTitle: product.title,
-    amountInr: product.priceInr,
+    amountInr: computedAmount,
     buyerName: input.buyerName,
     buyerCity,
     telegramMessageId,
+    telegramMessages,
     consumedByOrderId: null,
     createdAt: nowIso,
   };
@@ -122,19 +179,31 @@ export async function createCheckoutIntent(rawInput: unknown): Promise<{
 
 function buildOrderTelegramCaption(order: Order): string {
   const shortRef = order.id.slice(0, 8).toUpperCase();
+  const effectiveMode =
+    order.fulfillmentMode ||
+    (order.productType === "BOTH"
+      ? order.shippingAddress
+        ? "PHYSICAL"
+        : "PICKUP"
+      : order.productType);
   const addressLine = order.shippingAddress
     ? `${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.pincode}`
-    : "Digital Delivery (Email)";
+    : effectiveMode === "PICKUP"
+      ? "Come to Store (Store Pickup)"
+      : "Digital Delivery (Email)";
+
+  const qty = order.quantity && order.quantity > 1 ? `${order.quantity}× ` : "";
+  const variantTag = order.selectedVariant ? ` · ${escapeTelegramHtml(order.selectedVariant)}` : "";
 
   return [
     `🧾 <b>Order #${shortRef} — Payment Verification</b>`,
     `━━━━━━━━━━━━━━━━━━`,
-    `<b>Item:</b> ${escapeTelegramHtml(order.productTitle)}`,
+    `<b>Item:</b> ${qty}${escapeTelegramHtml(order.productTitle)}${variantTag}`,
     `<b>Amount:</b> <code>${formatInr(order.amountInr)}</code>`,
     `<b>12-Digit UTR:</b> <code>${escapeTelegramHtml(order.utrNumber)}</code>`,
     `<b>Buyer:</b> ${escapeTelegramHtml(order.buyerName)} (${escapeTelegramHtml(order.buyerPhone)})`,
     `<b>Email:</b> ${escapeTelegramHtml(order.buyerEmail)}`,
-    `<b>Deliver To:</b> ${escapeTelegramHtml(addressLine)}`,
+    `<b>${order.shippingAddress ? "Deliver To:" : "Fulfillment:"}</b> ${escapeTelegramHtml(addressLine)}`,
     `<b>Logged:</b> ${escapeTelegramHtml(formatIstDateTime(order.createdAt))} IST`,
   ].join("\n");
 }
@@ -193,20 +262,37 @@ export async function createOrder(rawInput: unknown): Promise<{
     }
 
     const seller = sellerSnap.data() as SellerProfile;
+    if (seller.suspended) {
+      throw new AppError(
+        "FORBIDDEN",
+        "This storefront is currently unavailable for new orders.",
+        403
+      );
+    }
     const product = productSnap.data() as Product;
+    const qty = Math.max(1, Math.min(20, input.quantity ?? 1));
 
     if (
       !product.inStock ||
-      (product.stockCount !== null && product.stockCount <= 0)
+      (product.stockCount !== null && product.stockCount < qty)
     ) {
       throw new AppError(
         "OUT_OF_STOCK",
-        "This item just went out of stock. If you completed a payment, contact the seller directly with your UTR.",
+        product.stockCount !== null && product.stockCount > 0
+          ? `Only ${product.stockCount} left in stock. Please lower your quantity.`
+          : "This item just went out of stock. If you completed a payment, contact the seller directly with your UTR.",
         409
       );
     }
 
-    if (product.productType === "PHYSICAL" && !input.shippingAddress) {
+    const effectiveMode: "PHYSICAL" | "PICKUP" | "DIGITAL" =
+      product.productType === "BOTH"
+        ? input.fulfillmentMode === "PICKUP"
+          ? "PICKUP"
+          : "PHYSICAL"
+        : product.productType;
+
+    if (effectiveMode === "PHYSICAL" && !input.shippingAddress) {
       throw new AppError(
         "VALIDATION_ERROR",
         "Shipping address with 6-digit PIN code is required.",
@@ -214,9 +300,22 @@ export async function createOrder(rawInput: unknown): Promise<{
       );
     }
 
+    const allowedVariants = (product.variants || []).map((v) => v.trim()).filter(Boolean);
+    const selectedVariant = input.selectedVariant?.trim() || null;
+    if (
+      allowedVariants.length > 0 &&
+      (!selectedVariant || !allowedVariants.includes(selectedVariant))
+    ) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Please select an available variant / size.",
+        422
+      );
+    }
+
     // Atomic inventory reservation
     if (product.stockCount !== null) {
-      const nextStock = product.stockCount - 1;
+      const nextStock = product.stockCount - qty;
       tx.update(productRef, {
         stockCount: nextStock,
         inStock: nextStock > 0,
@@ -237,12 +336,15 @@ export async function createOrder(rawInput: unknown): Promise<{
       productId: product.id,
       productTitle: product.title,
       productType: product.productType,
+      fulfillmentMode: effectiveMode,
+      quantity: qty,
+      selectedVariant,
       buyerName: input.buyerName,
       buyerEmail: input.buyerEmail,
       buyerPhone: input.buyerPhone,
       shippingAddress:
-        product.productType === "PHYSICAL" ? input.shippingAddress ?? null : null,
-      amountInr: product.priceInr,
+        effectiveMode === "PHYSICAL" ? input.shippingAddress ?? null : null,
+      amountInr: product.priceInr * qty,
       utrNumber: input.utrNumber,
       screenshotKey: input.screenshotKey,
       status: "PENDING",
@@ -251,6 +353,9 @@ export async function createOrder(rawInput: unknown): Promise<{
       reviewUsed: false,
       verifiedVia: null,
       telegramMessageId: null,
+      trackingNumber: null,
+      trackingUrl: null,
+      shippedAt: null,
       createdAt: nowIso,
       confirmedAt: null,
       rejectedAt: null,
@@ -293,16 +398,21 @@ export async function createOrder(rawInput: unknown): Promise<{
 
   // Post-commit fault-tolerant notifications (never aborts committed order!)
   const secrets = await getSellerSecrets(input.sellerId);
-  if (secrets?.telegramChatId) {
-    // 1. Delete the Step 1 Wake-Up Ping so Telegram chat stays crisp & clutter-free
+  const linkedChats = getLinkedTelegramChats(secrets);
+  const tgPrefs = normalizeTelegramPrefs(secrets?.telegramPrefs);
+  if (linkedChats.length > 0 && tgPrefs.orderAlerts) {
+    // 1. Delete Step 1 Wake-Up Pings across linked chats so Telegram stays clutter-free
     if (txResult.wakeUpTelegramMessageId) {
-      await deleteTelegramMessage({
-        chatId: secrets.telegramChatId,
-        messageId: txResult.wakeUpTelegramMessageId,
-      });
+      const wakeUpChat = linkedChats[0]?.chatId;
+      if (wakeUpChat) {
+        await deleteTelegramMessage({
+          chatId: wakeUpChat,
+          messageId: txResult.wakeUpTelegramMessageId,
+        });
+      }
     }
 
-    // 2. Send clean Screenshot Photo Card with 1-tap Confirm / Reject buttons
+    // 2. Send clean Screenshot Photo Card with 1-tap Confirm / Reject buttons to ALL linked Telegram chats
     const signedPhotoUrl =
       (await createPrivateScreenshotReadUrl(
         txResult.order.screenshotKey,
@@ -310,31 +420,47 @@ export async function createOrder(rawInput: unknown): Promise<{
       ).catch(() => null)) || `${process.env.NEXT_PUBLIC_APP_URL || ""}/dashboard`;
 
     const captionHtml = buildOrderTelegramCaption(txResult.order);
-    const tgRes = await sendTelegramPhoto({
-      chatId: secrets.telegramChatId,
-      photoUrl: signedPhotoUrl,
-      captionHtml,
-      inlineKeyboard: [
-        [
-          {
-            text: `✅ Confirm ${formatInr(txResult.order.amountInr)}`,
-            callback_data: `confirm:${txResult.order.id}`,
-          },
-          {
-            text: "❌ Not Received",
-            callback_data: `reject:${txResult.order.id}`,
-          },
-        ],
+    const inlineKeyboard = [
+      [
+        {
+          text: `✅ Confirm ${formatInr(txResult.order.amountInr)}`,
+          callback_data: `confirm:${txResult.order.id}`,
+        },
+        {
+          text: "❌ Not Received",
+          callback_data: `reject:${txResult.order.id}`,
+        },
       ],
-    });
+    ];
 
-    if (tgRes.ok && tgRes.messageId) {
+    const sentRefs = await Promise.all(
+      linkedChats.map(async (recipient) => {
+        const tgRes = await sendTelegramPhoto({
+          chatId: recipient.chatId,
+          photoUrl: signedPhotoUrl,
+          captionHtml,
+          inlineKeyboard,
+        });
+        return tgRes.ok && tgRes.messageId
+          ? { chatId: recipient.chatId, messageId: tgRes.messageId }
+          : null;
+      })
+    );
+
+    const validRefs = sentRefs.filter(
+      (r): r is TelegramMessageRef => r !== null
+    );
+    if (validRefs.length > 0) {
       await sellerRef
         .collection("orders")
         .doc(orderId)
-        .update({ telegramMessageId: tgRes.messageId })
+        .update({
+          telegramMessageId: validRefs[0]!.messageId,
+          telegramMessages: validRefs,
+        })
         .catch(() => undefined);
-      txResult.order.telegramMessageId = tgRes.messageId;
+      txResult.order.telegramMessageId = validRefs[0]!.messageId;
+      txResult.order.telegramMessages = validRefs;
     }
   }
 
@@ -366,8 +492,10 @@ export async function createOrder(rawInput: unknown): Promise<{
 export async function transitionOrderStatus(params: {
   sellerId: string;
   orderId: string;
-  nextStatus: "CONFIRMED" | "REJECTED";
+  nextStatus: "CONFIRMED" | "SHIPPED" | "REJECTED";
   verifiedVia: "TELEGRAM" | "DASHBOARD";
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
 }): Promise<{
   order: Order;
   alreadyProcessed: boolean;
@@ -390,6 +518,45 @@ export async function transitionOrderStatus(params: {
 
     const seller = sellerSnap.data() as SellerProfile;
     const order = orderSnap.data() as Order;
+
+    if (params.nextStatus === "SHIPPED") {
+      if (order.status === "SHIPPED") {
+        return {
+          order,
+          seller,
+          alreadyProcessed: true,
+          restoredStock: false,
+        };
+      }
+      if (order.status !== "CONFIRMED") {
+        throw new AppError(
+          "INVALID_STATE_TRANSITION",
+          "Only confirmed orders can be marked as shipped.",
+          409
+        );
+      }
+
+      const updatedOrder: Order = {
+        ...order,
+        status: "SHIPPED",
+        trackingNumber: params.trackingNumber?.trim() || null,
+        trackingUrl: params.trackingUrl?.trim() || null,
+        shippedAt: nowIso,
+      };
+
+      tx.set(orderRef, updatedOrder);
+      tx.update(sellerRef, {
+        lastActiveAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      return {
+        order: updatedOrder,
+        seller,
+        alreadyProcessed: false,
+        restoredStock: false,
+      };
+    }
 
     // Idempotent guard: double-tapping Confirm in Telegram is a safe no-op
     if (order.status !== "PENDING") {
@@ -442,8 +609,9 @@ export async function transitionOrderStatus(params: {
       if (productSnap.exists) {
         const product = productSnap.data() as Product;
         if (product.stockCount !== null) {
+          const restoreQty = Math.max(1, order.quantity ?? 1);
           tx.update(productRef, {
-            stockCount: product.stockCount + 1,
+            stockCount: product.stockCount + restoreQty,
             inStock: true,
             updatedAt: nowIso,
           });
@@ -484,20 +652,39 @@ export async function transitionOrderStatus(params: {
     ...(result.restoredStock ? [cacheKeys.sellerProducts(params.sellerId)] : [])
   );
 
-  // Sync Telegram caption if message exists
+  // Sync Telegram captions across all linked seller chats that received this order card
   const secrets = await getSellerSecrets(params.sellerId);
-  if (secrets?.telegramChatId && result.order.telegramMessageId) {
+  const targets: TelegramMessageRef[] =
+    result.order.telegramMessages && result.order.telegramMessages.length > 0
+      ? result.order.telegramMessages
+      : secrets?.telegramChatId && result.order.telegramMessageId
+        ? [
+            {
+              chatId: secrets.telegramChatId,
+              messageId: result.order.telegramMessageId,
+            },
+          ]
+        : [];
+
+  if (targets.length > 0) {
     const statusStamp =
       params.nextStatus === "CONFIRMED"
         ? `\n\n✅ <b>CONFIRMED</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
-        : `\n\n❌ <b>REJECTED — Payment Not Received</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`;
+        : params.nextStatus === "SHIPPED"
+          ? `\n\n📦 <b>SHIPPED</b>${result.order.trackingNumber ? ` · Tracking: <code>${escapeTelegramHtml(result.order.trackingNumber)}</code>` : ""} (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
+          : `\n\n❌ <b>REJECTED — Payment Not Received</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`;
 
-    await editTelegramMessageCaption({
-      chatId: secrets.telegramChatId,
-      messageId: result.order.telegramMessageId,
-      captionHtml: `${buildOrderTelegramCaption(result.order)}${statusStamp}`,
-      inlineKeyboard: [],
-    });
+    const nextCaption = `${buildOrderTelegramCaption(result.order)}${statusStamp}`;
+    await Promise.all(
+      targets.map((ref) =>
+        editTelegramMessageCaption({
+          chatId: ref.chatId,
+          messageId: ref.messageId,
+          captionHtml: nextCaption,
+          inlineKeyboard: [],
+        })
+      )
+    );
   }
 
   // Send Buyer Email notification
@@ -512,7 +699,7 @@ export async function transitionOrderStatus(params: {
       orderToken: result.order.orderToken,
       reviewToken: result.order.reviewToken,
     });
-  } else {
+  } else if (params.nextStatus === "REJECTED") {
     await sendOrderRejectedEmail({
       to: result.order.buyerEmail,
       buyerName: result.order.buyerName,
@@ -579,10 +766,16 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
   status: Order["status"];
   productTitle: string;
   productType: Order["productType"];
+  fulfillmentMode?: Order["fulfillmentMode"];
+  quantity?: number;
+  selectedVariant?: string | null;
   amountInr: number;
   utrNumber: string;
   buyerFirstName: string;
   deliverySummary: string;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
+  shippedAt?: string | null;
   createdAt: string;
   confirmedAt: string | null;
   rejectedAt: string | null;
@@ -594,8 +787,18 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
     lastActiveAt: string;
     avgConfirmationMinutes: number | null;
     socialLinks: SellerProfile["socialLinks"];
+    shopLocation?: string;
+    shopMapUrl?: string;
+    contactPhone?: string;
   };
 } | null> {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      orderToken
+    )
+  ) {
+    return null;
+  }
   const db = getAdminDb();
   const tokenSnap = await db.collection("order_tokens").doc(orderToken).get();
   if (!tokenSnap.exists) return null;
@@ -616,9 +819,21 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
   const seller = sellerSnap.data() as SellerProfile;
   const order = orderSnap.data() as Order;
 
+  const effectiveMode =
+    order.fulfillmentMode ||
+    (order.productType === "BOTH"
+      ? order.shippingAddress
+        ? "PHYSICAL"
+        : "PICKUP"
+      : order.productType);
+
   const deliverySummary = order.shippingAddress
     ? `${order.shippingAddress.city}, ${order.shippingAddress.state} · PIN ${order.shippingAddress.pincode}`
-    : "Digital Delivery via Email";
+    : effectiveMode === "PICKUP"
+      ? seller.shopLocation
+        ? `Store Pickup · ${seller.shopLocation}`
+        : "Store Pickup (Come to Store)"
+      : "Digital Delivery via Email";
 
   return {
     orderId: order.id,
@@ -626,14 +841,23 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
     status: order.status,
     productTitle: order.productTitle,
     productType: order.productType,
+    fulfillmentMode: effectiveMode,
+    quantity: order.quantity ?? 1,
+    selectedVariant: order.selectedVariant ?? null,
     amountInr: order.amountInr,
     utrNumber: order.utrNumber,
     buyerFirstName: order.buyerName.split(" ")[0] || order.buyerName,
     deliverySummary,
+    trackingNumber: order.trackingNumber ?? null,
+    trackingUrl: order.trackingUrl ?? null,
+    shippedAt: order.shippedAt ?? null,
     createdAt: order.createdAt,
     confirmedAt: order.confirmedAt,
     rejectedAt: order.rejectedAt,
-    reviewToken: order.status === "CONFIRMED" && !order.reviewUsed ? order.reviewToken : null,
+    reviewToken:
+      (order.status === "CONFIRMED" || order.status === "SHIPPED") && !order.reviewUsed
+        ? order.reviewToken
+        : null,
     reviewUsed: order.reviewUsed,
     seller: {
       businessName: seller.businessName,
@@ -641,6 +865,11 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
       lastActiveAt: seller.lastActiveAt,
       avgConfirmationMinutes: seller.avgConfirmationMinutes,
       socialLinks: seller.socialLinks,
+      ...(seller.shopLocation ? { shopLocation: seller.shopLocation } : {}),
+      ...(seller.shopMapUrl ? { shopMapUrl: seller.shopMapUrl } : {}),
+      ...(seller.contactPhone && seller.showPhonePublicly !== false
+        ? { contactPhone: seller.contactPhone }
+        : {}),
     },
   };
 }

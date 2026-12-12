@@ -51,6 +51,47 @@ function extensionForMime(contentType: string): string {
   }
 }
 
+export function detectImageMimeFromMagicBytes(
+  bytes: Uint8Array
+): "image/png" | "image/jpeg" | "image/webp" | null {
+  if (bytes.length < 12) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+
+  // WebP: "RIFF" ???? "WEBP"
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+
+  return null;
+}
+
 export function validateImageMimeAndSize(contentType: string, sizeBytes: number) {
   const allowed = UPLOAD_LIMITS.ALLOWED_IMAGE_MIMES as readonly string[];
   if (!allowed.includes(contentType)) {
@@ -69,6 +110,13 @@ export function validateImageMimeAndSize(contentType: string, sizeBytes: number)
   }
 }
 
+export function resolvePublicAssetUrl(objectKey: string): string {
+  if (env.r2.publicUrl) {
+    return `${env.r2.publicUrl}/${objectKey}`;
+  }
+  return `/api/storage/public/${objectKey}`;
+}
+
 /**
  * Generates a presigned PUT URL for Seller Public Assets (Product Photos & UPI QR Codes).
  * Uses content-unique UUID filenames + 1-year immutable Cache-Control so Cloudflare CDN
@@ -76,7 +124,7 @@ export function validateImageMimeAndSize(contentType: string, sizeBytes: number)
  */
 export async function createPublicAssetUploadUrl(params: {
   sellerId: string;
-  category: "products" | "upi";
+  category: "products" | "upi" | "logo";
   contentType: string;
   sizeBytes: number;
 }): Promise<{
@@ -100,15 +148,93 @@ export async function createPublicAssetUploadUrl(params: {
     expiresIn: CACHE_TTLS.R2_UPLOAD_URL_TTL_SECONDS,
   });
 
-  const basePublicUrl =
-    env.r2.publicUrl ||
-    `https://${env.r2.publicBucket}.${env.r2.accountId}.r2.cloudflarestorage.com`;
-
   return {
     uploadUrl,
     objectKey,
-    publicUrl: `${basePublicUrl}/${objectKey}`,
+    publicUrl: resolvePublicAssetUrl(objectKey),
   };
+}
+
+export async function uploadPublicAssetBuffer(params: {
+  sellerId: string;
+  category: "products" | "upi" | "logo";
+  contentType: string;
+  bytes: Uint8Array;
+}): Promise<{ objectKey: string; publicUrl: string }> {
+  validateImageMimeAndSize(params.contentType, params.bytes.byteLength);
+  const ext = extensionForMime(params.contentType);
+  const objectKey = `public/${params.sellerId}/${params.category}/${Date.now()}-${randomUUID()}.${ext}`;
+
+  const client = getR2Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: env.r2.publicBucket,
+      Key: objectKey,
+      Body: params.bytes,
+      ContentType: params.contentType,
+      CacheControl: "public, max-age=31536000, immutable",
+    })
+  );
+
+  return {
+    objectKey,
+    publicUrl: resolvePublicAssetUrl(objectKey),
+  };
+}
+
+export async function uploadPrivateScreenshotBuffer(params: {
+  sellerId: string;
+  contentType: string;
+  bytes: Uint8Array;
+}): Promise<{ objectKey: string }> {
+  validateImageMimeAndSize(params.contentType, params.bytes.byteLength);
+  const ext = extensionForMime(params.contentType);
+  const objectKey = `private/${params.sellerId}/orders/${Date.now()}-${randomUUID()}.${ext}`;
+
+  const client = getR2Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: env.r2.privateBucket,
+      Key: objectKey,
+      Body: params.bytes,
+      ContentType: params.contentType,
+      CacheControl: "private, no-store",
+    })
+  );
+
+  return { objectKey };
+}
+
+export async function readPublicAssetObject(objectKey: string): Promise<{
+  body: Uint8Array;
+  contentType: string;
+  cacheControl: string;
+} | null> {
+  if (!objectKey.startsWith("public/") || objectKey.includes("..")) {
+    return null;
+  }
+  if (!capabilities.hasR2()) {
+    return null;
+  }
+
+  const client = getR2Client();
+  try {
+    const res = await client.send(
+      new GetObjectCommand({
+        Bucket: env.r2.publicBucket,
+        Key: objectKey,
+      })
+    );
+    if (!res.Body) return null;
+    const body = await res.Body.transformToByteArray();
+    return {
+      body,
+      contentType: res.ContentType || "application/octet-stream",
+      cacheControl: res.CacheControl || "public, max-age=31536000, immutable",
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

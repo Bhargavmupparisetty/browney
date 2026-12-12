@@ -29,7 +29,9 @@ import {
 } from "@/modules/qna/qna.service";
 import {
   consumeTelegramLinkToken,
+  getSellerSecrets,
   resolveSellerByTelegramChatId,
+  saveTelegramVerifiedPhone,
 } from "@/modules/sellers/seller.service";
 import type { Product } from "@/types/domain";
 
@@ -42,6 +44,11 @@ interface TelegramUpdate {
     chat: { id: number };
     from?: { id: number; username?: string };
     text?: string;
+    contact?: {
+      phone_number: string;
+      user_id?: number;
+      first_name?: string;
+    };
     reply_to_message?: {
       message_id: number;
       text?: string;
@@ -61,21 +68,23 @@ interface TelegramUpdate {
   };
 }
 
-function commandMenuHtml(businessName: string, slug: string): string {
+function commandMenuHtml(
+  businessName: string,
+  slug: string,
+  shopLocation?: string | null
+): string {
   const storeUrl = `${env.appUrl}/gloombook/${slug}`;
+  const cleanLocation = shopLocation?.trim();
   return [
-    `🗞 <b>${escapeTelegramHtml(businessName)} — Gloombook Telegram OS</b>`,
-    `Storefront: <a href="${escapeTelegramHtml(storeUrl)}">${escapeTelegramHtml(storeUrl)}</a>`,
+    `<b>${escapeTelegramHtml(businessName)}</b>`,
+    `<a href="${escapeTelegramHtml(storeUrl)}">${escapeTelegramHtml(storeUrl)}</a>`,
+    ...(cleanLocation ? [`📍 ${escapeTelegramHtml(cleanLocation)}`] : []),
     ``,
-    `<b>Commands:</b>`,
-    `/analytics — Interactive live income &amp; month-end statement`,
-    `/today — Today's confirmed revenue &amp; order count (IST)`,
-    `/month — Monthly revenue, MoM growth &amp; top item`,
-    `/pending — Unverified orders awaiting your check`,
-    `/top — Top 5 products by confirmed revenue`,
-    `/stock — Update exact inventory counts (-1 / +1 / +5 / Set Count)`,
-    ``,
-    `<i>📬 Automatic Month-End Statement: Your total monthly income summary is DM'd here automatically on the last day of every month.</i>`,
+    `/pending — Unverified orders`,
+    `/stock — Update inventory`,
+    `/today — Today's sales`,
+    `/month — Monthly summary`,
+    `/analytics — Full overview`,
   ].join("\n");
 }
 
@@ -394,11 +403,44 @@ export async function POST(request: Request) {
     // 2. Handle Direct Messages, `/start <token>`, Stock/Q&A Replies & Commands
     // =========================================================================
     const msg = update.message;
-    if (!msg || !msg.text) {
+    if (!msg) {
       return NextResponse.json({ ok: true });
     }
 
     const chatId = String(msg.chat.id);
+
+    // 2.0 Handle Telegram Contact Share (Internal Phone Verification — no public badge)
+    if (msg.contact) {
+      const seller = await resolveSellerByTelegramChatId(chatId);
+      if (!seller) {
+        return NextResponse.json({ ok: true });
+      }
+      if (!msg.from?.id || msg.contact.user_id !== msg.from.id) {
+        await sendTelegramMessage({
+          chatId,
+          html: `Please tap <b>Verify Phone Number</b> below to share your own Telegram number.`,
+          requestContactButtonText: "Verify Phone Number",
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      await saveTelegramVerifiedPhone({
+        sellerId: seller.id,
+        rawPhoneNumber: msg.contact.phone_number,
+      });
+
+      await sendTelegramMessage({
+        chatId,
+        html: `✅ <b>Phone verified</b>\n\nYou're all set. New order screenshots and alerts will arrive here.\n\n${commandMenuHtml(seller.businessName, seller.slug, seller.shopLocation)}`,
+        removeReplyKeyboard: true,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (!msg.text) {
+      return NextResponse.json({ ok: true });
+    }
+
     const text = msg.text.trim();
 
     // 2a. `/start <token>` account linking
@@ -416,28 +458,55 @@ export async function POST(request: Request) {
         if (!linkedSeller) {
           await sendTelegramMessage({
             chatId,
-            html: `⚠️ <b>Link Expired or Invalid</b>\nOpen your Gloombook Dashboard and click <b>Connect with Telegram</b> to generate a fresh link.`,
+            html: `<b>Link expired</b>\nOpen your Gloombook dashboard and tap <b>Connect Telegram</b> for a fresh link.`,
           });
           return NextResponse.json({ ok: true });
         }
 
         await sendTelegramMessage({
           chatId,
-          html: `✅ <b>Connected to ${escapeTelegramHtml(linkedSeller.businessName)}!</b>\n\n${commandMenuHtml(linkedSeller.businessName, linkedSeller.slug)}`,
+          html: [
+            `✅ <b>Connected to ${escapeTelegramHtml(linkedSeller.businessName)}</b>`,
+            ``,
+            `Tap <b>Verify Phone Number</b> below to finish setup.`,
+            `<i>Kept private for account verification only.</i>`,
+          ].join("\n"),
+          requestContactButtonText: "Verify Phone Number",
         });
         return NextResponse.json({ ok: true });
       }
 
       const existingSeller = await resolveSellerByTelegramChatId(chatId);
       if (existingSeller) {
-        await sendTelegramMessage({
-          chatId,
-          html: commandMenuHtml(existingSeller.businessName, existingSeller.slug),
-        });
+        const secrets = await getSellerSecrets(existingSeller.id);
+        if (!secrets?.verifiedTelegramPhone) {
+          await sendTelegramMessage({
+            chatId,
+            html: [
+              `<b>${escapeTelegramHtml(existingSeller.businessName)}</b>`,
+              ...(existingSeller.shopLocation?.trim()
+                ? [`📍 ${escapeTelegramHtml(existingSeller.shopLocation.trim())}`]
+                : []),
+              ``,
+              `Please tap <b>Verify Phone Number</b> below to activate bot commands.`,
+              `<i>Kept private for account verification only.</i>`,
+            ].join("\n"),
+            requestContactButtonText: "Verify Phone Number",
+          });
+        } else {
+          await sendTelegramMessage({
+            chatId,
+            html: commandMenuHtml(
+              existingSeller.businessName,
+              existingSeller.slug,
+              existingSeller.shopLocation
+            ),
+          });
+        }
       } else {
         await sendTelegramMessage({
           chatId,
-          html: `🗞 <b>Welcome to Gloombook Bot</b>\nSign in at <a href="${escapeTelegramHtml(env.appUrl)}/dashboard">${escapeTelegramHtml(env.appUrl)}/dashboard</a> and tap <b>Connect with Telegram</b> to link your storefront.`,
+          html: `<b>Gloombook Seller Studio</b>\nOpen <a href="${escapeTelegramHtml(env.appUrl)}/dashboard">${escapeTelegramHtml(env.appUrl)}/dashboard</a> and tap <b>Connect Telegram</b> to link your store.`,
         });
       }
       return NextResponse.json({ ok: true });
@@ -447,7 +516,22 @@ export async function POST(request: Request) {
     if (!seller) {
       await sendTelegramMessage({
         chatId,
-        html: `🔒 This Telegram account is not connected to a Gloombook store yet. Visit <b>/dashboard</b> and click <b>Connect with Telegram</b>.`,
+        html: `This Telegram account isn't linked to a store yet.\nOpen <b>/dashboard</b> and tap <b>Connect Telegram</b>.`,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    const sellerSecrets = await getSellerSecrets(seller.id);
+    if (!sellerSecrets?.verifiedTelegramPhone) {
+      await sendTelegramMessage({
+        chatId,
+        html: [
+          `<b>Phone verification required</b>`,
+          ``,
+          `Tap <b>Verify Phone Number</b> below to unlock order alerts and commands.`,
+          `<i>Your number stays private.</i>`,
+        ].join("\n"),
+        requestContactButtonText: "Verify Phone Number",
       });
       return NextResponse.json({ ok: true });
     }

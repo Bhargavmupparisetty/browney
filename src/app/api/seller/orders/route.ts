@@ -15,7 +15,18 @@ import {
 
 const patchOrderSchema = z.object({
   orderId: z.string().uuid(),
-  nextStatus: z.enum(["CONFIRMED", "REJECTED"]),
+  nextStatus: z.enum(["CONFIRMED", "SHIPPED", "REJECTED"]),
+  trackingNumber: z.string().trim().max(80).nullable().optional(),
+  trackingUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .refine(
+      (val) => !val || /^https?:\/\/.+/i.test(val),
+      "Tracking URL must start with http:// or https://"
+    )
+    .nullable()
+    .optional(),
 });
 
 export async function GET(request: Request) {
@@ -59,6 +70,8 @@ export async function PATCH(request: Request) {
       orderId: body.orderId,
       nextStatus: body.nextStatus,
       verifiedVia: "DASHBOARD",
+      trackingNumber: body.trackingNumber ?? null,
+      trackingUrl: body.trackingUrl ?? null,
     });
 
     return NextResponse.json({ ok: true, data: result });

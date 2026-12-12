@@ -47,22 +47,22 @@ export default function HomePage() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-2">
             <Link
               href="/login"
-              className="group inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200/90 bg-white/90 px-4 text-xs font-medium text-[#0F172A] shadow-2xs backdrop-blur-xs transition-all hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99]"
+              className="group inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-slate-200/90 bg-white/90 px-3 text-xs font-medium text-[#0F172A] shadow-2xs backdrop-blur-xs transition-all hover:border-slate-300 hover:bg-slate-50 active:scale-[0.99] sm:px-4"
             >
-              <GoogleColorLogo className="h-3.5 w-3.5 transition-transform duration-300 group-hover:scale-110" />
+              <GoogleColorLogo className="h-3.5 w-3.5 shrink-0 transition-transform duration-300 group-hover:scale-110" />
               <span>Sign In</span>
             </Link>
             <Link
               href="/dashboard"
-              className="group inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white shadow-2xs transition-all hover:bg-[#1E293B] active:scale-[0.99]"
+              className="group inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#0F172A] px-3 text-xs font-medium text-white shadow-2xs transition-all hover:bg-[#1E293B] active:scale-[0.99] sm:px-4"
             >
               <span>Seller Studio</span>
               <FontAwesomeIcon
                 icon={faArrowRight}
-                className="h-2.5 w-2.5 transition-transform duration-300 group-hover:translate-x-0.5"
+                className="h-2.5 w-2.5 shrink-0 transition-transform duration-300 group-hover:translate-x-0.5"
               />
             </Link>
           </div>
@@ -380,7 +380,13 @@ export default function HomePage() {
         {/* Clean Minimal Footer (Removed /gloombook/[your-business]) */}
         <footer className="mt-16 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200/80 pt-6 text-xs text-[#64748B]">
           <span>Gloombook · Zero-Commission Direct UPI Commerce</span>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
+            <Link href="/terms" className="hover:text-[#0F172A]">
+              Terms
+            </Link>
+            <Link href="/privacy" className="hover:text-[#0F172A]">
+              Privacy
+            </Link>
             <Link href="/login" className="hover:text-[#0F172A]">
               Sign In
             </Link>

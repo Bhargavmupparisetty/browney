@@ -39,7 +39,8 @@ export async function POST(request: Request) {
     const profile = await upsertSellerProfile(
       session.uid,
       session.email,
-      payload
+      payload,
+      session.emailVerified
     );
 
     return NextResponse.json({

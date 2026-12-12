@@ -108,9 +108,14 @@ export function ReviewFormClient({
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-[#475569]">
-          Your Review (Published as {buyerName})
-        </label>
+        <div className="flex items-center justify-between">
+          <label className="block text-xs font-medium text-[#475569]">
+            Your Review (Published as {buyerName})
+          </label>
+          <span className="font-mono-tabular text-[11px] text-[#64748B]">
+            {comment.length}/800
+          </span>
+        </div>
         <textarea
           rows={4}
           required
@@ -118,8 +123,7 @@ export function ReviewFormClient({
           maxLength={800}
           value={comment}
           onChange={(e) => setComment(e.target.value)}
-          placeholder="How was the quality, packaging, and experience?"
-          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F172A] focus:outline-none"
+          className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm transition-colors focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10"
         />
       </div>
 

@@ -7,7 +7,12 @@ import {
 import { formatInr, getIstPeriodBounds } from "@/lib/time";
 import { computeSellerAnalytics } from "@/modules/analytics/analytics.service";
 import { getSellerById } from "@/modules/sellers/seller.service";
-import type { SellerAnalyticsSummary, SellerSecrets } from "@/types/domain";
+import {
+  getLinkedTelegramChats,
+  normalizeTelegramPrefs,
+  type SellerAnalyticsSummary,
+  type SellerSecrets,
+} from "@/types/domain";
 
 /**
  * Formats a clean, high-trust Telegram Financial Briefing for on-demand `/analytics`
@@ -97,7 +102,9 @@ export async function dispatchEndOfMonthTelegramDigests(options?: {
 
   for (const doc of secretsSnap.docs) {
     const secrets = doc.data() as SellerSecrets;
-    if (!secrets.telegramChatId) continue;
+    const linkedChats = getLinkedTelegramChats(secrets);
+    if (linkedChats.length === 0) continue;
+    if (!normalizeTelegramPrefs(secrets.telegramPrefs).monthlyDigest) continue;
 
     const digestLockRef = db
       .collection("sellers")
@@ -126,12 +133,16 @@ export async function dispatchEndOfMonthTelegramDigests(options?: {
         isEndOfMonthClosing: true,
       });
 
-      const tgRes = await sendTelegramMessage({
-        chatId: secrets.telegramChatId,
-        html,
-      });
+      const sendResults = await Promise.all(
+        linkedChats.map((recipient) =>
+          sendTelegramMessage({
+            chatId: recipient.chatId,
+            html,
+          })
+        )
+      );
 
-      if (tgRes.ok) {
+      if (sendResults.some((r) => r.ok)) {
         await digestLockRef.set({
           yearMonth: bounds.yearMonthKeyIst,
           monthRevenueInr: stats.monthRevenueInr,

@@ -43,6 +43,9 @@ export async function GET() {
         telegramBot: {
           configured: capabilities.hasTelegram(),
         },
+        brevoEmail: {
+          configured: capabilities.hasBrevo(),
+        },
         resendEmail: {
           configured: capabilities.hasResend(),
         },

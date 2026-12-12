@@ -15,6 +15,7 @@ export type ErrorCode =
   | "TOKEN_INVALID_OR_USED"
   | "STORAGE_NOT_CONFIGURED"
   | "DATABASE_NOT_CONFIGURED"
+  | "TELEGRAM_NOT_CONFIGURED"
   | "INTERNAL_ERROR";
 
 export class AppError extends Error {

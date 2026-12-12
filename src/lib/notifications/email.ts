@@ -41,17 +41,62 @@ function renderModernBriefEmailLayout(title: string, bodyHtml: string): string {
   </div>`;
 }
 
-async function safeSendEmail(params: {
+async function sendViaBrevo(params: {
   to: string;
   subject: string;
   html: string;
-}): Promise<boolean> {
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": env.brevo.apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender: {
+          name: env.brevo.fromName,
+          email: env.brevo.fromEmail,
+        },
+        to: [{ email: params.to }],
+        subject: params.subject,
+        htmlContent: params.html,
+      }),
+    });
+
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => null);
+      const message =
+        errBody?.message || `Brevo API error (HTTP ${res.status})`;
+      logger.warn("EMAIL_BREVO", "Brevo API returned error", { message });
+      return { ok: false, error: message };
+    }
+
+    return { ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logger.warn("EMAIL_BREVO", "Brevo send exception", { reason: message });
+    return { ok: false, error: message };
+  }
+}
+
+async function sendEmailWithProvider(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (capabilities.hasBrevo()) {
+    return sendViaBrevo(params);
+  }
+
   const client = getResend();
   if (!client) {
-    logger.warn("EMAIL_RESEND", "Skipped email send — RESEND_API_KEY not configured", {
-      subject: params.subject,
-    });
-    return false;
+    return {
+      ok: false,
+      error:
+        "Email sending is not configured yet (set BREVO_API_KEY or RESEND_API_KEY in .env.local).",
+    };
   }
 
   try {
@@ -65,15 +110,32 @@ async function safeSendEmail(params: {
       logger.warn("EMAIL_RESEND", "Resend API returned error — degraded gracefully", {
         error: res.error.message,
       });
-      return false;
+      return { ok: false, error: res.error.message };
     }
-    return true;
+    return { ok: true };
   } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
     logger.warn("EMAIL_RESEND", "Resend send exception — degraded gracefully", {
-      reason: err instanceof Error ? err.message : String(err),
+      reason: message,
+    });
+    return { ok: false, error: message };
+  }
+}
+
+async function safeSendEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<boolean> {
+  if (!capabilities.hasEmail()) {
+    logger.warn("EMAIL", "Skipped email send — neither BREVO_API_KEY nor RESEND_API_KEY configured", {
+      subject: params.subject,
     });
     return false;
   }
+
+  const res = await sendEmailWithProvider(params);
+  return res.ok;
 }
 
 export async function sendOrderLoggedEmail(params: {
@@ -184,6 +246,36 @@ export async function sendQnaAnswerEmail(params: {
   return safeSendEmail({
     to: params.to,
     subject: `${params.businessName} answered your question on ${params.productTitle}`,
+    html,
+  });
+}
+
+export async function sendSellerEmailOtpEmail(params: {
+  to: string;
+  businessName: string;
+  code: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!capabilities.hasEmail()) {
+    return {
+      ok: false,
+      error:
+        "Email OTP sending is not configured yet (set BREVO_API_KEY or RESEND_API_KEY in .env.local).",
+    };
+  }
+
+  const label = params.businessName.trim() || "your Gloombook storefront";
+  const html = renderModernBriefEmailLayout(
+    `Verify Your Contact Email`,
+    `<p style="color:#0F172A;">Use this 6-digit verification code to verify <strong style="color:#0F172A;">${escapeHtml(params.to)}</strong> for <strong style="color:#0F172A;">${escapeHtml(label)}</strong>:</p>
+     <div style="margin:20px 0;padding:18px;border:1px solid #E2E8F0;border-radius:12px;background:#F8FAFC;text-align:center;font-family:monospace;font-size:28px;font-weight:700;letter-spacing:0.35em;color:#0F172A;">
+       ${escapeHtml(params.code)}
+     </div>
+     <p style="font-size:13px;color:#64748B;">This code expires in 10 minutes. If you did not request it, you can ignore this email.</p>`
+  );
+
+  return sendEmailWithProvider({
+    to: params.to,
+    subject: `${params.code} is your Gloombook verification code`,
     html,
   });
 }

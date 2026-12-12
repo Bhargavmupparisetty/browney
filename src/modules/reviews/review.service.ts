@@ -39,6 +39,13 @@ export async function inspectReviewToken(reviewToken: string): Promise<{
   productTitle?: string;
   buyerName?: string;
 }> {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      reviewToken
+    )
+  ) {
+    return { valid: false, alreadyUsed: false };
+  }
   const db = getAdminDb();
   const tokenSnap = await db.collection("review_tokens").doc(reviewToken).get();
   if (!tokenSnap.exists) {
@@ -74,7 +81,7 @@ export async function inspectReviewToken(reviewToken: string): Promise<{
     };
   }
 
-  if (order.status !== "CONFIRMED") {
+  if (order.status !== "CONFIRMED" && order.status !== "SHIPPED") {
     return {
       valid: false,
       alreadyUsed: false,
@@ -147,7 +154,7 @@ export async function submitVerifiedReview(rawInput: unknown): Promise<{
     const seller = sellerSnap.data() as SellerProfile;
     const order = orderSnap.data() as Order;
 
-    if (order.status !== "CONFIRMED") {
+    if (order.status !== "CONFIRMED" && order.status !== "SHIPPED") {
       throw new AppError(
         "FORBIDDEN",
         "Reviews can only be submitted after payment is confirmed by the seller.",

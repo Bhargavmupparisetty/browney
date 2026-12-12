@@ -3,8 +3,9 @@ import { CACHE_TTLS } from "@/config/constants";
 import { cacheDel, cacheKeys, withCache } from "@/lib/cache/upstash";
 import { AppError } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
+import { notifyStoreSubscribersOfNewProduct } from "@/lib/notifications/push";
 import { touchSellerPresence } from "@/modules/sellers/seller.service";
-import { productInputSchema, type Product } from "@/types/domain";
+import { productInputSchema, type Product, type SellerProfile } from "@/types/domain";
 
 export async function listSellerProducts(
   sellerId: string,
@@ -59,6 +60,15 @@ export async function createProduct(
   const id = randomUUID();
   const effectiveInStock =
     input.inStock && (input.stockCount === null || input.stockCount > 0);
+  const gallery =
+    input.imageUrls && input.imageUrls.length > 0
+      ? input.imageUrls.slice(0, 3)
+      : [input.imageUrl];
+
+  const cleanVariants =
+    input.variants && input.variants.length > 0
+      ? Array.from(new Set(input.variants.map((v) => v.trim()).filter(Boolean)))
+      : undefined;
 
   const product: Product = {
     id,
@@ -66,8 +76,10 @@ export async function createProduct(
     title: input.title,
     description: input.description,
     priceInr: input.priceInr,
-    imageUrl: input.imageUrl,
+    imageUrl: gallery[0]!,
+    imageUrls: gallery,
     productType: input.productType,
+    ...(cleanVariants ? { variants: cleanVariants } : {}),
     inStock: effectiveInStock,
     stockCount: input.stockCount,
     createdAt: nowIso,
@@ -85,6 +97,19 @@ export async function createProduct(
     cacheDel(cacheKeys.sellerProducts(sellerId)),
     touchSellerPresence(sellerId),
   ]);
+
+  if (effectiveInStock) {
+    const seller = sellerSnap.data() as SellerProfile;
+    await notifyStoreSubscribersOfNewProduct({
+      seller: {
+        id: seller.id,
+        businessName: seller.businessName,
+        slug: seller.slug,
+        logoUrl: seller.logoUrl,
+      },
+      product,
+    }).catch(() => undefined);
+  }
 
   return product;
 }
@@ -117,13 +142,34 @@ export async function updateProduct(
     const effectiveInStock =
       requestedInStock && (nextStockCount === null || nextStockCount > 0);
 
+    const nextGallery =
+      input.imageUrls && input.imageUrls.length > 0
+        ? input.imageUrls.slice(0, 3)
+        : input.imageUrl !== undefined
+          ? [input.imageUrl]
+          : existing.imageUrls && existing.imageUrls.length > 0
+            ? existing.imageUrls
+            : [existing.imageUrl];
+
     const merged: Product = {
       ...existing,
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.priceInr !== undefined ? { priceInr: input.priceInr } : {}),
-      ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}),
+      ...(input.imageUrls !== undefined || input.imageUrl !== undefined
+        ? {
+            imageUrl: input.imageUrl ?? nextGallery[0]!,
+            imageUrls: nextGallery,
+          }
+        : {}),
       ...(input.productType !== undefined ? { productType: input.productType } : {}),
+      ...(input.variants !== undefined
+        ? {
+            variants: Array.from(
+              new Set(input.variants.map((v) => v.trim()).filter(Boolean))
+            ),
+          }
+        : {}),
       stockCount: nextStockCount,
       inStock: effectiveInStock,
       updatedAt: new Date().toISOString(),
@@ -139,6 +185,29 @@ export async function updateProduct(
   ]);
 
   return updated;
+}
+
+export async function deleteProduct(
+  sellerId: string,
+  productId: string
+): Promise<void> {
+  const db = getAdminDb();
+  const productRef = db
+    .collection("sellers")
+    .doc(sellerId)
+    .collection("products")
+    .doc(productId);
+
+  const snap = await productRef.get();
+  if (!snap.exists) {
+    throw new AppError("NOT_FOUND", "Product not found in your catalog.", 404);
+  }
+
+  await productRef.delete();
+  await Promise.all([
+    cacheDel(cacheKeys.sellerProducts(sellerId)),
+    touchSellerPresence(sellerId),
+  ]);
 }
 
 /**

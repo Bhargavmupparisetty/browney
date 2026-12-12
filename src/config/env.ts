@@ -46,8 +46,27 @@ export const env = {
     fromEmail: process.env.RESEND_FROM_EMAIL || "Gloombook Dispatch <onboarding@resend.dev>",
   },
 
+  brevo: {
+    apiKey: process.env.BREVO_API_KEY || "",
+    fromEmail: process.env.BREVO_FROM_EMAIL || "orders@gloombook.com",
+    fromName: process.env.BREVO_FROM_NAME || "Gloombook",
+  },
+
   cron: {
     secret: process.env.CRON_SECRET || "",
+  },
+
+  webPush: {
+    publicKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || "",
+    privateKey: process.env.VAPID_PRIVATE_KEY || "",
+    subject: process.env.VAPID_SUBJECT || "mailto:dispatch@gloombook.com",
+  },
+
+  admin: {
+    emails: (process.env.ADMIN_EMAILS || "")
+      .split(",")
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean),
   },
 };
 
@@ -65,4 +84,8 @@ export const capabilities = {
     Boolean(env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey),
   hasTelegram: () => Boolean(env.telegram.botToken),
   hasResend: () => Boolean(env.resend.apiKey),
+  hasBrevo: () => Boolean(env.brevo.apiKey),
+  hasEmail: () => Boolean(env.brevo.apiKey || env.resend.apiKey),
+  hasWebPush: () =>
+    Boolean(env.webPush.publicKey && env.webPush.privateKey && env.webPush.subject),
 };

@@ -51,11 +51,11 @@ export function AskQuestionModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/45 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-md rounded-2xl border border-slate-200/80 bg-white text-[#0F172A] shadow-2xl shadow-slate-900/15">
+      <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-slate-200/80 bg-white text-[#0F172A] shadow-2xl shadow-slate-900/15 sm:rounded-2xl">
         <div className="flex items-start justify-between border-b border-slate-200/80 px-6 py-5">
           <div>
             <p className="text-xs font-medium text-[#64748B]">Ask Seller</p>
@@ -99,22 +99,27 @@ export function AskQuestionModal({
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-[#475569]">
-                  Your Email (For Reply)
+                <label className="block text-xs font-medium text-[#334155]">
+                  Your Email (For Reply) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="email"
                   required
+                  autoComplete="email"
                   value={buyerEmail}
                   onChange={(e) => setBuyerEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F172A] focus:outline-none"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm transition-colors focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#475569]">
-                  Your Question
-                </label>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-[#334155]">
+                    Your Question <span className="text-red-500">*</span>
+                  </label>
+                  <span className="font-mono-tabular text-[11px] text-[#64748B]">
+                    {question.length}/500
+                  </span>
+                </div>
                 <textarea
                   rows={3}
                   required
@@ -122,8 +127,7 @@ export function AskQuestionModal({
                   maxLength={500}
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  placeholder="Measurements, condition, delivery timeline..."
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm focus:border-[#0F172A] focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm transition-colors focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10"
                 />
               </div>
               <button

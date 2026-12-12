@@ -11,7 +11,7 @@ import {
 import { getSellerById } from "@/modules/sellers/seller.service";
 
 const presignSchema = z.object({
-  scope: z.enum(["seller_product", "seller_upi", "buyer_screenshot"]),
+  scope: z.enum(["seller_product", "seller_upi", "seller_logo", "buyer_screenshot"]),
   sellerId: z.string().trim().optional(),
   contentType: z.string().trim(),
   sizeBytes: z.number().int().positive(),
@@ -22,10 +22,19 @@ export async function POST(request: Request) {
     await enforceRateLimit(request, SAFEGUARD_LIMITS.STORAGE_PRESIGN);
     const body = presignSchema.parse(await request.json());
 
-    if (body.scope === "seller_product" || body.scope === "seller_upi") {
+    if (
+      body.scope === "seller_product" ||
+      body.scope === "seller_upi" ||
+      body.scope === "seller_logo"
+    ) {
       // Seller uploads derive sellerId STRICTLY from authenticated Google session cookie
       const session = await requireSellerSession();
-      const category = body.scope === "seller_product" ? "products" : "upi";
+      const category =
+        body.scope === "seller_product"
+          ? "products"
+          : body.scope === "seller_logo"
+            ? "logo"
+            : "upi";
       const presigned = await createPublicAssetUploadUrl({
         sellerId: session.uid,
         category,
