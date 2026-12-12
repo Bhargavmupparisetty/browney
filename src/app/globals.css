@@ -1,0 +1,150 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #FFFFFF;
+  --bg-subtle: #F5F5F7;
+  --bg-muted: #F8FAFC;
+  --ink-heading: #0F172A;
+  --ink-body: #475569;
+  --border-subtle: #E2E8F0;
+  --btn-primary: #0F172A;
+  --btn-primary-hover: #1E293B;
+  --accent-verified: #15803D;
+}
+
+@layer base {
+  html {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    background-color: #FFFFFF;
+    color: #0F172A;
+    line-height: 1.6;
+  }
+}
+
+.font-display-brief {
+  font-family: var(--font-display), -apple-system, BlinkMacSystemFont, sans-serif;
+  letter-spacing: -0.025em;
+  line-height: 1.14;
+}
+
+.font-sans-body {
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+   Top Ambient Aurora & Micro-Animations (GPU-accelerated, Respects Reduced Motion)
+   ============================================================================ */
+
+@keyframes auroraDrift {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(28px, -14px, 0) scale(1.06);
+  }
+  66% {
+    transform: translate3d(-22px, 10px, 0) scale(0.96);
+  }
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes beamTravel {
+  0% {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(220%);
+    opacity: 0;
+  }
+}
+
+@keyframes fadeSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translate3d(0%, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-aurora {
+  animation: auroraDrift 14s ease-in-out infinite;
+}
+
+.animate-aurora-delayed {
+  animation: auroraDrift 18s ease-in-out 2s infinite reverse;
+}
+
+.animate-float-gentle {
+  animation: floatGentle 4.5s ease-in-out infinite;
+}
+
+.animate-beam {
+  animation: beamTravel 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-fade-up {
+  animation: fadeSlideUp 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-marquee {
+  animation: marqueeScroll 32s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-aurora,
+  .animate-aurora-delayed,
+  .animate-float-gentle,
+  .animate-beam,
+  .animate-fade-up,
+  .animate-marquee {
+    animation: none !important;
+  }
+}

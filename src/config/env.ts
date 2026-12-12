@@ -1,0 +1,68 @@
+/**
+ * Validated Runtime Environment Configuration.
+ * Exposes boolean capability flags (`isFirebaseConfigured`, `isRedisConfigured`, `isR2Configured`, etc.)
+ * so individual subsystems can report health and degrade gracefully instead of crashing the process.
+ */
+
+export const env = {
+  appUrl: (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, ""),
+  nodeEnv: process.env.NODE_ENV || "development",
+
+  firebaseClient: {
+    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY || "",
+    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN || "",
+    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "",
+    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID || "",
+  },
+
+  firebaseAdmin: {
+    projectId: process.env.FIREBASE_PROJECT_ID || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID || "",
+    clientEmail: process.env.FIREBASE_CLIENT_EMAIL || "",
+    privateKey: (process.env.FIREBASE_PRIVATE_KEY || "").replace(/\\n/g, "\n"),
+  },
+
+  r2: {
+    accountId: process.env.R2_ACCOUNT_ID || "",
+    accessKeyId: process.env.R2_ACCESS_KEY_ID || "",
+    secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || "",
+    publicBucket: process.env.R2_PUBLIC_BUCKET_NAME || "gloombook-public",
+    publicUrl: (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || "").replace(/\/$/, ""),
+    privateBucket: process.env.R2_PRIVATE_BUCKET_NAME || "gloombook-private",
+  },
+
+  upstash: {
+    url: process.env.UPSTASH_REDIS_REST_URL || "",
+    token: process.env.UPSTASH_REDIS_REST_TOKEN || "",
+  },
+
+  telegram: {
+    botToken: process.env.TELEGRAM_BOT_TOKEN || "",
+    botUsername: process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "GloombookBot",
+    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || "",
+  },
+
+  resend: {
+    apiKey: process.env.RESEND_API_KEY || "",
+    fromEmail: process.env.RESEND_FROM_EMAIL || "Gloombook Dispatch <onboarding@resend.dev>",
+  },
+
+  cron: {
+    secret: process.env.CRON_SECRET || "",
+  },
+};
+
+export const capabilities = {
+  hasFirebaseAdmin: () =>
+    Boolean(
+      env.firebaseAdmin.projectId &&
+        env.firebaseAdmin.clientEmail &&
+        env.firebaseAdmin.privateKey
+    ),
+  hasFirebaseClient: () =>
+    Boolean(env.firebaseClient.apiKey && env.firebaseClient.projectId),
+  hasUpstash: () => Boolean(env.upstash.url && env.upstash.token),
+  hasR2: () =>
+    Boolean(env.r2.accountId && env.r2.accessKeyId && env.r2.secretAccessKey),
+  hasTelegram: () => Boolean(env.telegram.botToken),
+  hasResend: () => Boolean(env.resend.apiKey),
+};

@@ -1,0 +1,89 @@
+rules_version = '2';
+
+// =============================================================================
+// Gloombook V1 — Multi-Tenant Cloud Firestore Security Rules
+// Architecture:
+//   - All server mutations run via Firebase Admin SDK inside validated Next.js API routes.
+//   - Even if Firebase Client SDK is invoked directly, strict tenant isolation is enforced:
+//       1. `seller_secrets/{sellerId}` is strictly unreadable publicly.
+//       2. Every tenant subtree `sellers/{sellerId}/...` is walled off by `request.auth.uid == sellerId`.
+//       3. `orders`, `utr_locks`, `checkout_intents`, `order_tokens`, `review_tokens`,
+//          `telegram_chats`, and `telegram_link_tokens` disallow ALL direct client writes.
+//       4. Sellers CANNOT mutate or fake `reviews` — Verified Reviews are server-only via single-use token.
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(sellerId) {
+      return request.auth != null && request.auth.uid == sellerId;
+    }
+
+    // 1. Public Seller Profiles (safe storefront fields ONLY — never contains Telegram tokens)
+    match /sellers/{sellerId} {
+      allow read: if true;
+      allow write: if false; // Mutated exclusively via server transaction to enforce slug_registry integrity
+
+      // 1a. Seller Products
+      match /products/{productId} {
+        allow read: if true;
+        allow write: if false; // Mutated via server API so Redis cache & stock invariants stay synchronized
+      }
+
+      // 1b. Seller Orders (Strictly isolated to owning seller — zero public reads or client writes)
+      match /orders/{orderId} {
+        allow read: if isOwner(sellerId);
+        allow write: if false;
+      }
+
+      // 1c. Deterministic UTR Uniqueness Locks (Server-only transaction lock)
+      match /utr_locks/{utrNumber} {
+        allow read, write: if false;
+      }
+
+      // 1d. Ephemeral Checkout Intents (Server-only Step 1 -> Step 2 wake-up tracker)
+      match /checkout_intents/{intentId} {
+        allow read: if isOwner(sellerId);
+        allow write: if false;
+      }
+
+      // 1e. Product Q&A (Public can ONLY read rows where isPublic == true)
+      match /qna/{qnaId} {
+        allow read: if resource.data.isPublic == true || isOwner(sellerId);
+        allow write: if false;
+      }
+
+      // 1f. Verified Buyer Reviews (Publicly readable; IMMUTABLE even by owning seller!)
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+
+    // 2. Private Seller Integrations & Secrets (Telegram Chat ID, Link Token, Owner Email)
+    match /seller_secrets/{sellerId} {
+      allow read: if isOwner(sellerId);
+      allow write: if false;
+    }
+
+    // 3. Global Slug Registry & 308 Redirect Table
+    match /slug_registry/{slug} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // 4. Server-Only O(1) Token & Webhook Lookup Tables (Zero direct client access)
+    match /telegram_chats/{chatId} {
+      allow read, write: if false;
+    }
+    match /telegram_link_tokens/{token} {
+      allow read, write: if false;
+    }
+    match /order_tokens/{token} {
+      allow read, write: if false;
+    }
+    match /review_tokens/{token} {
+      allow read, write: if false;
+    }
+  }
+}

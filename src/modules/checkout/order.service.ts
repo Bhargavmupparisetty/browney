@@ -1,0 +1,646 @@
+import { randomUUID } from "crypto";
+import { cacheDel, cacheKeys } from "@/lib/cache/upstash";
+import { AppError } from "@/lib/errors";
+import { getAdminDb } from "@/lib/firebase/admin";
+import {
+  sendOrderConfirmedReviewEmail,
+  sendOrderLoggedEmail,
+  sendOrderRejectedEmail,
+} from "@/lib/notifications/email";
+import {
+  deleteTelegramMessage,
+  editTelegramMessageCaption,
+  escapeTelegramHtml,
+  sendTelegramMessage,
+  sendTelegramPhoto,
+} from "@/lib/notifications/telegram";
+import {
+  assertTenantScreenshotKey,
+  createPrivateScreenshotReadUrl,
+} from "@/lib/storage/r2";
+import { formatInr, formatIstDateTime } from "@/lib/time";
+import { getSellerSecrets } from "@/modules/sellers/seller.service";
+import {
+  checkoutIntentInputSchema,
+  createOrderInputSchema,
+  type CheckoutIntent,
+  type Order,
+  type Product,
+  type SellerProfile,
+} from "@/types/domain";
+
+/**
+ * STEP 1 -> STEP 2 TRANSITION:
+ * Validates buyer delivery details, creates an ephemeral `checkout_intent`,
+ * and sends a quiet "Live Buyer on QR Screen" Wake-Up Ping to the seller's Telegram
+ * so the seller has their phone ready before the bank UPI notification arrives.
+ */
+export async function createCheckoutIntent(rawInput: unknown): Promise<{
+  intentId: string;
+  telegramPingSent: boolean;
+}> {
+  const input = checkoutIntentInputSchema.parse(rawInput);
+  const db = getAdminDb();
+
+  const sellerRef = db.collection("sellers").doc(input.sellerId);
+  const productRef = sellerRef.collection("products").doc(input.productId);
+
+  const [sellerSnap, productSnap, secrets] = await Promise.all([
+    sellerRef.get(),
+    productRef.get(),
+    getSellerSecrets(input.sellerId),
+  ]);
+
+  if (!sellerSnap.exists || !productSnap.exists) {
+    throw new AppError("NOT_FOUND", "Product or storefront no longer exists.", 404);
+  }
+
+  const product = productSnap.data() as Product;
+  if (
+    !product.inStock ||
+    (product.stockCount !== null && product.stockCount <= 0)
+  ) {
+    throw new AppError(
+      "OUT_OF_STOCK",
+      "Sorry, this item just sold out.",
+      409
+    );
+  }
+
+  if (product.productType === "PHYSICAL" && !input.shippingAddress) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Delivery address and 6-digit PIN code are required for physical goods.",
+      422
+    );
+  }
+
+  const intentId = randomUUID();
+  const nowIso = new Date().toISOString();
+  const buyerCity = input.shippingAddress
+    ? `${input.shippingAddress.city} (${input.shippingAddress.pincode})`
+    : "Digital Delivery";
+
+  let telegramMessageId: number | null = null;
+
+  if (secrets?.telegramChatId) {
+    const pingRes = await sendTelegramMessage({
+      chatId: secrets.telegramChatId,
+      html: [
+        `👀 <b>Live Buyer at QR Screen</b>`,
+        `<b>${escapeTelegramHtml(input.buyerName)}</b> · ${escapeTelegramHtml(buyerCity)}`,
+        `Item: <b>${escapeTelegramHtml(product.title)}</b> (${formatInr(product.priceInr)})`,
+        `<i>Buyer just entered delivery details and is scanning your UPI QR now.</i>`,
+      ].join("\n"),
+    });
+
+    if (pingRes.ok && pingRes.messageId) {
+      telegramMessageId = pingRes.messageId;
+    }
+  }
+
+  const intent: CheckoutIntent = {
+    id: intentId,
+    sellerId: input.sellerId,
+    productId: product.id,
+    productTitle: product.title,
+    amountInr: product.priceInr,
+    buyerName: input.buyerName,
+    buyerCity,
+    telegramMessageId,
+    consumedByOrderId: null,
+    createdAt: nowIso,
+  };
+
+  await sellerRef.collection("checkout_intents").doc(intentId).set(intent);
+
+  return {
+    intentId,
+    telegramPingSent: Boolean(telegramMessageId),
+  };
+}
+
+function buildOrderTelegramCaption(order: Order): string {
+  const shortRef = order.id.slice(0, 8).toUpperCase();
+  const addressLine = order.shippingAddress
+    ? `${order.shippingAddress.line1}, ${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.pincode}`
+    : "Digital Delivery (Email)";
+
+  return [
+    `🧾 <b>Order #${shortRef} — Payment Verification</b>`,
+    `━━━━━━━━━━━━━━━━━━`,
+    `<b>Item:</b> ${escapeTelegramHtml(order.productTitle)}`,
+    `<b>Amount:</b> <code>${formatInr(order.amountInr)}</code>`,
+    `<b>12-Digit UTR:</b> <code>${escapeTelegramHtml(order.utrNumber)}</code>`,
+    `<b>Buyer:</b> ${escapeTelegramHtml(order.buyerName)} (${escapeTelegramHtml(order.buyerPhone)})`,
+    `<b>Email:</b> ${escapeTelegramHtml(order.buyerEmail)}`,
+    `<b>Deliver To:</b> ${escapeTelegramHtml(addressLine)}`,
+    `<b>Logged:</b> ${escapeTelegramHtml(formatIstDateTime(order.createdAt))} IST`,
+  ].join("\n");
+}
+
+/**
+ * STEP 2 ORDER SUBMISSION:
+ * 1. Verifies strict tenant R2 screenshot key prefix.
+ * 2. Inside a single Firestore transaction:
+ *    - Enforces `UNIQUE(sellerId, utrNumber)` via `utr_locks/{utrNumber}`.
+ *    - Atomically decrements `stockCount - 1` (preventing 1-of-1 double-buys).
+ *    - Snapshots server-side `amountInr = product.priceInr`.
+ *    - Writes `PENDING` order + O(1) `order_tokens` & `review_tokens` pointers.
+ * 3. Deletes the Step 1 Telegram Wake-Up Ping and replaces it with one clean
+ *    `sendPhoto` card (`[ ✅ Confirm Payment ]` / `[ ❌ Not Received ]`).
+ * 4. Sends immediate Receipt Email with `/order/{orderToken}`.
+ */
+export async function createOrder(rawInput: unknown): Promise<{
+  order: Order;
+  sellerSlug: string;
+  businessName: string;
+}> {
+  const input = createOrderInputSchema.parse(rawInput);
+  assertTenantScreenshotKey(input.screenshotKey, input.sellerId);
+
+  const db = getAdminDb();
+  const sellerRef = db.collection("sellers").doc(input.sellerId);
+  const productRef = sellerRef.collection("products").doc(input.productId);
+  const utrLockRef = sellerRef.collection("utr_locks").doc(input.utrNumber);
+  const intentRef = input.intentId
+    ? sellerRef.collection("checkout_intents").doc(input.intentId)
+    : null;
+
+  const orderId = randomUUID();
+  const orderToken = randomUUID();
+  const reviewToken = randomUUID();
+  const nowIso = new Date().toISOString();
+
+  const txResult = await db.runTransaction(async (tx) => {
+    const [sellerSnap, productSnap, utrSnap, intentSnap] = await Promise.all([
+      tx.get(sellerRef),
+      tx.get(productRef),
+      tx.get(utrLockRef),
+      intentRef ? tx.get(intentRef) : Promise.resolve(null),
+    ]);
+
+    if (!sellerSnap.exists || !productSnap.exists) {
+      throw new AppError("NOT_FOUND", "Storefront or product not found.", 404);
+    }
+
+    if (utrSnap.exists) {
+      throw new AppError(
+        "DUPLICATE_UTR",
+        "This 12-digit UTR number has already been submitted for an order with this seller.",
+        409
+      );
+    }
+
+    const seller = sellerSnap.data() as SellerProfile;
+    const product = productSnap.data() as Product;
+
+    if (
+      !product.inStock ||
+      (product.stockCount !== null && product.stockCount <= 0)
+    ) {
+      throw new AppError(
+        "OUT_OF_STOCK",
+        "This item just went out of stock. If you completed a payment, contact the seller directly with your UTR.",
+        409
+      );
+    }
+
+    if (product.productType === "PHYSICAL" && !input.shippingAddress) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Shipping address with 6-digit PIN code is required.",
+        422
+      );
+    }
+
+    // Atomic inventory reservation
+    if (product.stockCount !== null) {
+      const nextStock = product.stockCount - 1;
+      tx.update(productRef, {
+        stockCount: nextStock,
+        inStock: nextStock > 0,
+        updatedAt: nowIso,
+      });
+    }
+
+    // Atomic per-seller UTR uniqueness lock
+    tx.set(utrLockRef, {
+      orderId,
+      utrNumber: input.utrNumber,
+      createdAt: nowIso,
+    });
+
+    const order: Order = {
+      id: orderId,
+      sellerId: seller.id,
+      productId: product.id,
+      productTitle: product.title,
+      productType: product.productType,
+      buyerName: input.buyerName,
+      buyerEmail: input.buyerEmail,
+      buyerPhone: input.buyerPhone,
+      shippingAddress:
+        product.productType === "PHYSICAL" ? input.shippingAddress ?? null : null,
+      amountInr: product.priceInr,
+      utrNumber: input.utrNumber,
+      screenshotKey: input.screenshotKey,
+      status: "PENDING",
+      orderToken,
+      reviewToken,
+      reviewUsed: false,
+      verifiedVia: null,
+      telegramMessageId: null,
+      createdAt: nowIso,
+      confirmedAt: null,
+      rejectedAt: null,
+    };
+
+    tx.set(sellerRef.collection("orders").doc(orderId), order);
+
+    tx.set(db.collection("order_tokens").doc(orderToken), {
+      sellerId: seller.id,
+      orderId,
+      createdAt: nowIso,
+    });
+
+    tx.set(db.collection("review_tokens").doc(reviewToken), {
+      sellerId: seller.id,
+      orderId,
+      productId: product.id,
+      used: false,
+      createdAt: nowIso,
+    });
+
+    let wakeUpTelegramMessageId: number | null = null;
+    if (intentSnap && intentSnap.exists && intentRef) {
+      const intentData = intentSnap.data() as CheckoutIntent;
+      wakeUpTelegramMessageId = intentData.telegramMessageId;
+      tx.update(intentRef, { consumedByOrderId: orderId });
+    }
+
+    return {
+      order,
+      seller,
+      stockChanged: product.stockCount !== null,
+      wakeUpTelegramMessageId,
+    };
+  });
+
+  if (txResult.stockChanged) {
+    await cacheDel(cacheKeys.sellerProducts(input.sellerId));
+  }
+
+  // Post-commit fault-tolerant notifications (never aborts committed order!)
+  const secrets = await getSellerSecrets(input.sellerId);
+  if (secrets?.telegramChatId) {
+    // 1. Delete the Step 1 Wake-Up Ping so Telegram chat stays crisp & clutter-free
+    if (txResult.wakeUpTelegramMessageId) {
+      await deleteTelegramMessage({
+        chatId: secrets.telegramChatId,
+        messageId: txResult.wakeUpTelegramMessageId,
+      });
+    }
+
+    // 2. Send clean Screenshot Photo Card with 1-tap Confirm / Reject buttons
+    const signedPhotoUrl =
+      (await createPrivateScreenshotReadUrl(
+        txResult.order.screenshotKey,
+        txResult.seller.id
+      ).catch(() => null)) || `${process.env.NEXT_PUBLIC_APP_URL || ""}/dashboard`;
+
+    const captionHtml = buildOrderTelegramCaption(txResult.order);
+    const tgRes = await sendTelegramPhoto({
+      chatId: secrets.telegramChatId,
+      photoUrl: signedPhotoUrl,
+      captionHtml,
+      inlineKeyboard: [
+        [
+          {
+            text: `✅ Confirm ${formatInr(txResult.order.amountInr)}`,
+            callback_data: `confirm:${txResult.order.id}`,
+          },
+          {
+            text: "❌ Not Received",
+            callback_data: `reject:${txResult.order.id}`,
+          },
+        ],
+      ],
+    });
+
+    if (tgRes.ok && tgRes.messageId) {
+      await sellerRef
+        .collection("orders")
+        .doc(orderId)
+        .update({ telegramMessageId: tgRes.messageId })
+        .catch(() => undefined);
+      txResult.order.telegramMessageId = tgRes.messageId;
+    }
+  }
+
+  // 3. Email immediate receipt link to buyer
+  await sendOrderLoggedEmail({
+    to: txResult.order.buyerEmail,
+    buyerName: txResult.order.buyerName,
+    businessName: txResult.seller.businessName,
+    productTitle: txResult.order.productTitle,
+    amountInr: txResult.order.amountInr,
+    utrNumber: txResult.order.utrNumber,
+    orderToken: txResult.order.orderToken,
+  });
+
+  return {
+    order: txResult.order,
+    sellerSlug: txResult.seller.slug,
+    businessName: txResult.seller.businessName,
+  };
+}
+
+/**
+ * IDEMPOTENT PAYMENT CONFIRMATION / REJECTION:
+ * - Only transitions from `PENDING` -> `CONFIRMED` or `REJECTED`.
+ * - Updates Seller's rolling `avgConfirmationMinutes` & `lastActiveAt`.
+ * - Automatically restores `stockCount + 1` on `REJECTED` and releases `utr_locks`.
+ * - Updates Telegram photo caption cleanly and dispatches Resend Verified Review email.
+ */
+export async function transitionOrderStatus(params: {
+  sellerId: string;
+  orderId: string;
+  nextStatus: "CONFIRMED" | "REJECTED";
+  verifiedVia: "TELEGRAM" | "DASHBOARD";
+}): Promise<{
+  order: Order;
+  alreadyProcessed: boolean;
+}> {
+  const db = getAdminDb();
+  const sellerRef = db.collection("sellers").doc(params.sellerId);
+  const orderRef = sellerRef.collection("orders").doc(params.orderId);
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  const result = await db.runTransaction(async (tx) => {
+    const [sellerSnap, orderSnap] = await Promise.all([
+      tx.get(sellerRef),
+      tx.get(orderRef),
+    ]);
+
+    if (!sellerSnap.exists || !orderSnap.exists) {
+      throw new AppError("NOT_FOUND", "Order not found for this seller.", 404);
+    }
+
+    const seller = sellerSnap.data() as SellerProfile;
+    const order = orderSnap.data() as Order;
+
+    // Idempotent guard: double-tapping Confirm in Telegram is a safe no-op
+    if (order.status !== "PENDING") {
+      return {
+        order,
+        seller,
+        alreadyProcessed: true,
+        restoredStock: false,
+      };
+    }
+
+    const productRef = sellerRef.collection("products").doc(order.productId);
+    const productSnap = await tx.get(productRef);
+
+    let restoredStock = false;
+
+    if (params.nextStatus === "CONFIRMED") {
+      const elapsedMins = Math.max(
+        1,
+        (now.getTime() - new Date(order.createdAt).getTime()) / 60000
+      );
+      const prevCount = seller.confirmedCountForAvg || 0;
+      const prevAvg = seller.avgConfirmationMinutes || elapsedMins;
+      const nextCount = prevCount + 1;
+      const nextAvg = Math.round(((prevAvg * prevCount + elapsedMins) / nextCount) * 10) / 10;
+
+      const updatedOrder: Order = {
+        ...order,
+        status: "CONFIRMED",
+        verifiedVia: params.verifiedVia,
+        confirmedAt: nowIso,
+      };
+
+      tx.set(orderRef, updatedOrder);
+      tx.update(sellerRef, {
+        lastActiveAt: nowIso,
+        avgConfirmationMinutes: nextAvg,
+        confirmedCountForAvg: nextCount,
+        updatedAt: nowIso,
+      });
+
+      return {
+        order: updatedOrder,
+        seller,
+        alreadyProcessed: false,
+        restoredStock: false,
+      };
+    } else {
+      // REJECTED -> restore finite inventory + release UTR lock
+      if (productSnap.exists) {
+        const product = productSnap.data() as Product;
+        if (product.stockCount !== null) {
+          tx.update(productRef, {
+            stockCount: product.stockCount + 1,
+            inStock: true,
+            updatedAt: nowIso,
+          });
+          restoredStock = true;
+        }
+      }
+
+      tx.delete(sellerRef.collection("utr_locks").doc(order.utrNumber));
+
+      const updatedOrder: Order = {
+        ...order,
+        status: "REJECTED",
+        verifiedVia: params.verifiedVia,
+        rejectedAt: nowIso,
+      };
+
+      tx.set(orderRef, updatedOrder);
+      tx.update(sellerRef, {
+        lastActiveAt: nowIso,
+        updatedAt: nowIso,
+      });
+
+      return {
+        order: updatedOrder,
+        seller,
+        alreadyProcessed: false,
+        restoredStock,
+      };
+    }
+  });
+
+  if (result.alreadyProcessed) {
+    return { order: result.order, alreadyProcessed: true };
+  }
+
+  await cacheDel(
+    cacheKeys.sellerProfile(params.sellerId),
+    ...(result.restoredStock ? [cacheKeys.sellerProducts(params.sellerId)] : [])
+  );
+
+  // Sync Telegram caption if message exists
+  const secrets = await getSellerSecrets(params.sellerId);
+  if (secrets?.telegramChatId && result.order.telegramMessageId) {
+    const statusStamp =
+      params.nextStatus === "CONFIRMED"
+        ? `\n\n✅ <b>CONFIRMED</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
+        : `\n\n❌ <b>REJECTED — Payment Not Received</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`;
+
+    await editTelegramMessageCaption({
+      chatId: secrets.telegramChatId,
+      messageId: result.order.telegramMessageId,
+      captionHtml: `${buildOrderTelegramCaption(result.order)}${statusStamp}`,
+      inlineKeyboard: [],
+    });
+  }
+
+  // Send Buyer Email notification
+  if (params.nextStatus === "CONFIRMED") {
+    await sendOrderConfirmedReviewEmail({
+      to: result.order.buyerEmail,
+      buyerName: result.order.buyerName,
+      businessName: result.seller.businessName,
+      productTitle: result.order.productTitle,
+      amountInr: result.order.amountInr,
+      utrNumber: result.order.utrNumber,
+      orderToken: result.order.orderToken,
+      reviewToken: result.order.reviewToken,
+    });
+  } else {
+    await sendOrderRejectedEmail({
+      to: result.order.buyerEmail,
+      buyerName: result.order.buyerName,
+      businessName: result.seller.businessName,
+      productTitle: result.order.productTitle,
+      amountInr: result.order.amountInr,
+      utrNumber: result.order.utrNumber,
+      orderToken: result.order.orderToken,
+    });
+  }
+
+  return {
+    order: result.order,
+    alreadyProcessed: false,
+  };
+}
+
+export async function listSellerOrders(
+  sellerId: string,
+  statusFilter?: Order["status"]
+): Promise<Array<Order & { signedScreenshotUrl: string | null }>> {
+  const db = getAdminDb();
+  let queryRef = db
+    .collection("sellers")
+    .doc(sellerId)
+    .collection("orders")
+    .orderBy("createdAt", "desc")
+    .limit(150);
+
+  if (statusFilter) {
+    queryRef = db
+      .collection("sellers")
+      .doc(sellerId)
+      .collection("orders")
+      .where("status", "==", statusFilter)
+      .orderBy("createdAt", "desc")
+      .limit(100);
+  }
+
+  const snap = await queryRef.get();
+  const orders = snap.docs.map((d) => d.data() as Order);
+
+  return Promise.all(
+    orders.map(async (order) => {
+      const signedScreenshotUrl = await createPrivateScreenshotReadUrl(
+        order.screenshotKey,
+        sellerId
+      ).catch(() => null);
+      return {
+        ...order,
+        signedScreenshotUrl,
+      };
+    })
+  );
+}
+
+/**
+ * Resolves a buyer's live receipt token (`/order/[token]`) in O(1) reads.
+ * Masks full street address / phone digits so receipt URLs remain privacy-safe if screenshotted.
+ */
+export async function getPublicOrderReceiptByToken(orderToken: string): Promise<{
+  orderId: string;
+  shortRef: string;
+  status: Order["status"];
+  productTitle: string;
+  productType: Order["productType"];
+  amountInr: number;
+  utrNumber: string;
+  buyerFirstName: string;
+  deliverySummary: string;
+  createdAt: string;
+  confirmedAt: string | null;
+  rejectedAt: string | null;
+  reviewToken: string | null;
+  reviewUsed: boolean;
+  seller: {
+    businessName: string;
+    slug: string;
+    lastActiveAt: string;
+    avgConfirmationMinutes: number | null;
+    socialLinks: SellerProfile["socialLinks"];
+  };
+} | null> {
+  const db = getAdminDb();
+  const tokenSnap = await db.collection("order_tokens").doc(orderToken).get();
+  if (!tokenSnap.exists) return null;
+
+  const { sellerId, orderId } = tokenSnap.data() as {
+    sellerId: string;
+    orderId: string;
+  };
+
+  const sellerRef = db.collection("sellers").doc(sellerId);
+  const [sellerSnap, orderSnap] = await Promise.all([
+    sellerRef.get(),
+    sellerRef.collection("orders").doc(orderId).get(),
+  ]);
+
+  if (!sellerSnap.exists || !orderSnap.exists) return null;
+
+  const seller = sellerSnap.data() as SellerProfile;
+  const order = orderSnap.data() as Order;
+
+  const deliverySummary = order.shippingAddress
+    ? `${order.shippingAddress.city}, ${order.shippingAddress.state} · PIN ${order.shippingAddress.pincode}`
+    : "Digital Delivery via Email";
+
+  return {
+    orderId: order.id,
+    shortRef: order.id.slice(0, 8).toUpperCase(),
+    status: order.status,
+    productTitle: order.productTitle,
+    productType: order.productType,
+    amountInr: order.amountInr,
+    utrNumber: order.utrNumber,
+    buyerFirstName: order.buyerName.split(" ")[0] || order.buyerName,
+    deliverySummary,
+    createdAt: order.createdAt,
+    confirmedAt: order.confirmedAt,
+    rejectedAt: order.rejectedAt,
+    reviewToken: order.status === "CONFIRMED" && !order.reviewUsed ? order.reviewToken : null,
+    reviewUsed: order.reviewUsed,
+    seller: {
+      businessName: seller.businessName,
+      slug: seller.slug,
+      lastActiveAt: seller.lastActiveAt,
+      avgConfirmationMinutes: seller.avgConfirmationMinutes,
+      socialLinks: seller.socialLinks,
+    },
+  };
+}
