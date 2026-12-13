@@ -1,11 +1,13 @@
 "use client";
 
 import type React from "react";
+import { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faAlignLeft,
   faCircleNotch,
   faCloudArrowUp,
+  faComments,
   faFloppyDisk,
   faIndianRupeeSign,
   faLayerGroup,
@@ -15,10 +17,12 @@ import {
   faPlus,
   faTag,
   faTrashCan,
+  faVideo,
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { formatInr } from "@/lib/time";
-import type { Product, ProductType } from "@/types/domain";
+import { isValidGoogleMapsUrl } from "@/lib/validation";
+import type { Product, ProductQnA, ProductType } from "@/types/domain";
 
 export interface ProductsCatalogTabProps {
   products: Product[];
@@ -38,7 +42,9 @@ export interface ProductsCatalogTabProps {
   setProdType: (v: ProductType) => void;
   shopLocation: string;
   shopMapUrl: string;
-  onJumpToLocationSettings: () => void;
+  onSaveInlineLocation: (location: string, mapUrl: string) => Promise<void>;
+  qnaList: ProductQnA[];
+  onOpenQnaTab: () => void;
   prodVariants: string;
   setProdVariants: (v: string) => void;
   prodStockCount: string;
@@ -47,6 +53,10 @@ export interface ProductsCatalogTabProps {
   setProdImageUrls: React.Dispatch<React.SetStateAction<string[]>>;
   uploadingProdImg: boolean;
   handleProductImgUpload: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
+  prodVideoUrl: string;
+  setProdVideoUrl: React.Dispatch<React.SetStateAction<string>>;
+  uploadingProdVideo: boolean;
+  handleProductVideoUpload: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   bannerMsg: { tone: "ok" | "err"; text: string; scope?: string } | null;
   savingProduct: boolean;
   productSearch: string;
@@ -77,7 +87,9 @@ export function ProductsCatalogTab({
   setProdType,
   shopLocation,
   shopMapUrl,
-  onJumpToLocationSettings,
+  onSaveInlineLocation,
+  qnaList,
+  onOpenQnaTab,
   prodVariants,
   setProdVariants,
   prodStockCount,
@@ -86,6 +98,10 @@ export function ProductsCatalogTab({
   setProdImageUrls,
   uploadingProdImg,
   handleProductImgUpload,
+  prodVideoUrl,
+  setProdVideoUrl,
+  uploadingProdVideo,
+  handleProductVideoUpload,
   bannerMsg,
   savingProduct,
   productSearch,
@@ -97,10 +113,24 @@ export function ProductsCatalogTab({
   deletingProdId,
   handleDeleteProduct,
 }: ProductsCatalogTabProps) {
+  const [inlineLocOpen, setInlineLocOpen] = useState(false);
+  const [locDraft, setLocDraft] = useState(shopLocation);
+  const [mapDraft, setMapDraft] = useState(shopMapUrl);
+  const [savingLoc, setSavingLoc] = useState(false);
+  const [locErr, setLocErr] = useState<string | null>(null);
+  const [visibleProductCount, setVisibleProductCount] = useState(25);
+
+  const previewVariants = prodVariants
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .slice(0, 4);
+  const previewPrice = Number(prodPrice);
+
   return (
     <div className="py-8">
       {productView === "form" ? (
-        <div className="mx-auto max-w-2xl space-y-4">
+        <div className="animate-fade-in mx-auto max-w-2xl space-y-4">
           <button
             type="button"
             onClick={() => {
@@ -215,34 +245,107 @@ export function ProductsCatalogTab({
                 ))}
               </div>
               {(prodType === "PICKUP" || prodType === "BOTH") && (
-                <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2 text-[11px] text-[#475569]">
-                  {shopLocation.trim() || shopMapUrl.trim() ? (
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      <FontAwesomeIcon
-                        icon={faLocationDot}
-                        className="h-3 w-3 shrink-0 text-emerald-600"
-                      />
-                      <span className="truncate">
-                        Pickup spot:{" "}
-                        <strong className="text-[#0F172A]">
-                          {shopLocation.trim() || "Google Maps link set"}
-                        </strong>
+                <div className="mt-2 space-y-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2.5 text-[11px] text-[#475569]">
+                  <div className="flex items-center justify-between gap-2">
+                    {shopLocation.trim() || shopMapUrl.trim() ? (
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <FontAwesomeIcon
+                          icon={faLocationDot}
+                          className="h-3 w-3 shrink-0 text-emerald-600"
+                        />
+                        <span className="truncate">
+                          Pickup spot:{" "}
+                          <strong className="text-[#111111]">
+                            {shopLocation.trim() || "Google Maps link set"}
+                          </strong>
+                        </span>
                       </span>
-                    </span>
-                  ) : (
-                    <span>
-                      Add your shop location so pickup buyers know where to come.
-                    </span>
+                    ) : (
+                      <span>
+                        Add your shop location so pickup buyers know where to come.
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLocDraft(shopLocation);
+                        setMapDraft(shopMapUrl);
+                        setLocErr(null);
+                        setInlineLocOpen((prev) => !prev);
+                      }}
+                      className="shrink-0 font-medium text-[#111111] underline"
+                    >
+                      {inlineLocOpen
+                        ? "Close"
+                        : shopLocation.trim() || shopMapUrl.trim()
+                          ? "Edit"
+                          : "Set Location"}
+                    </button>
+                  </div>
+
+                  {inlineLocOpen && (
+                    <div className="space-y-2 border-t border-slate-200/80 pt-2.5">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          maxLength={220}
+                          value={locDraft}
+                          onChange={(e) => setLocDraft(e.target.value)}
+                          placeholder="Shop / Stall Address (e.g. Indiranagar, Bengaluru)"
+                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#111111] placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                        />
+                        <input
+                          type="url"
+                          maxLength={300}
+                          value={mapDraft}
+                          onChange={(e) => setMapDraft(e.target.value)}
+                          placeholder="Google Maps link (optional)"
+                          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#111111] placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
+                        />
+                      </div>
+                      {locErr && (
+                        <p className="text-[11px] font-medium text-red-600">
+                          {locErr}
+                        </p>
+                      )}
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setInlineLocOpen(false)}
+                          className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-[11px] font-medium text-[#52525B] hover:bg-slate-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingLoc}
+                          onClick={async () => {
+                            if (mapDraft.trim() && !isValidGoogleMapsUrl(mapDraft)) {
+                              setLocErr("Enter a valid Google Maps URL.");
+                              return;
+                            }
+                            setLocErr(null);
+                            setSavingLoc(true);
+                            try {
+                              await onSaveInlineLocation(locDraft, mapDraft);
+                              setInlineLocOpen(false);
+                            } catch (err) {
+                              setLocErr(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Could not save location."
+                              );
+                            } finally {
+                              setSavingLoc(false);
+                            }
+                          }}
+                          className="h-8 rounded-lg bg-[#111111] px-3 text-[11px] font-medium text-white hover:bg-black disabled:opacity-50"
+                        >
+                          {savingLoc ? "Saving..." : "Save Location"}
+                        </button>
+                      </div>
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={onJumpToLocationSettings}
-                    className="shrink-0 font-medium text-[#0F172A] underline"
-                  >
-                    {shopLocation.trim() || shopMapUrl.trim()
-                      ? "Edit"
-                      : "Set Location"}
-                  </button>
                 </div>
               )}
             </div>
@@ -360,6 +463,140 @@ export function ProductsCatalogTab({
               </div>
             </div>
 
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-[#334155]">
+                  Product Video{" "}
+                  <span className="font-normal text-[#64748B]">(Optional)</span>
+                </label>
+                <span className="font-mono-tabular text-[11px] text-[#475569]">
+                  {prodVideoUrl ? "1/1" : "0/1"} · MP4, WebM, MOV (max 25 MB)
+                </span>
+              </div>
+              {prodVideoUrl ? (
+                <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-[#FAFAFC] p-2.5">
+                  <video
+                    src={prodVideoUrl}
+                    autoPlay
+                    loop
+                    playsInline
+                    muted
+                    disablePictureInPicture
+                    onContextMenu={(e) => e.preventDefault()}
+                    className="h-20 w-28 shrink-0 rounded-lg bg-black object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-[#111111]">
+                      Product video attached
+                    </p>
+                    <div className="mt-1.5 flex items-center gap-2">
+                      <label className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#111111] hover:bg-slate-50">
+                        {uploadingProdVideo ? "Uploading..." : "Replace"}
+                        <input
+                          type="file"
+                          accept="video/mp4,video/webm,video/quicktime"
+                          onChange={handleProductVideoUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setProdVideoUrl("")}
+                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#52525B] hover:text-red-600"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <label className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111]">
+                  <FontAwesomeIcon
+                    icon={faVideo}
+                    className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                  />
+                  <span>
+                    {uploadingProdVideo
+                      ? "Uploading video..."
+                      : "Upload 1 product video (optional)"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm,video/quicktime"
+                    onChange={handleProductVideoUpload}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* Live Buyer Preview Before Publish */}
+            <div className="rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-3.5">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <p className="text-[11px] font-semibold tracking-wide text-[#52525B] uppercase">
+                  Buyer Preview
+                </p>
+                <span className="text-[11px] text-[#52525B]">
+                  How buyers see this item
+                </span>
+              </div>
+              <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-[#F4F4F5]">
+                  {prodImageUrls[0] ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                      src={prodImageUrls[0]}
+                      alt="Product preview"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[10px] text-[#52525B]">
+                      No photo
+                    </div>
+                  )}
+                  {prodVideoUrl && (
+                    <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-0.5 text-[9px] font-medium text-white">
+                      Video
+                    </span>
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="truncate text-sm font-semibold text-[#111111]">
+                      {prodTitle.trim() || "Product title"}
+                    </p>
+                    <span className="font-mono-tabular shrink-0 text-sm font-bold text-[#111111]">
+                      {Number.isFinite(previewPrice) && previewPrice > 0
+                        ? formatInr(previewPrice)
+                        : "₹0"}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-xs text-[#52525B]">
+                    {prodDesc.trim() || "Your short product description will appear here."}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-[#111111]">
+                      {prodType === "PICKUP"
+                        ? "Store Pickup"
+                        : prodType === "BOTH"
+                          ? "Delivery or Pickup"
+                          : prodType === "DIGITAL"
+                            ? "Digital"
+                            : "Deliverable"}
+                    </span>
+                    {previewVariants.map((v) => (
+                      <span
+                        key={v}
+                        className="rounded-full border border-slate-200 px-2 py-0.5 text-[10px] text-[#52525B]"
+                      >
+                        {v}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {bannerMsg?.scope === "products" && (
               <div
                 className={`rounded-xl border px-3.5 py-2.5 text-xs ${
@@ -375,7 +612,10 @@ export function ProductsCatalogTab({
             <button
               type="submit"
               disabled={
-                savingProduct || uploadingProdImg || prodImageUrls.length === 0
+                savingProduct ||
+                uploadingProdImg ||
+                uploadingProdVideo ||
+                prodImageUrls.length === 0
               }
               className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
             >
@@ -395,7 +635,7 @@ export function ProductsCatalogTab({
           </form>
         </div>
       ) : (
-        <div className="min-w-0 space-y-3">
+        <div className="animate-fade-in min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#FAFAFC] px-5 py-3.5">
             <div>
               <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
@@ -459,7 +699,14 @@ export function ProductsCatalogTab({
                   </div>
                 );
               }
-              return visibleProducts.map((prod) => (
+              const visibleItems = visibleProducts.slice(0, visibleProductCount);
+              const hasMoreProducts = visibleProducts.length > visibleProductCount;
+              return (
+                <>
+                  {visibleItems.map((prod) => {
+                const prodQna = qnaList.filter((item) => item.productId === prod.id);
+                const pendingQna = prodQna.filter((item) => !item.answeredAt).length;
+                return (
                 <div
                   key={prod.id}
                   className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:flex-row sm:items-center"
@@ -499,6 +746,31 @@ export function ProductsCatalogTab({
                           ? `${prod.stockCount} left`
                           : "Unlimited"}
                       </p>
+                      {(prod.videoUrl || prodQna.length > 0) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          {prod.videoUrl && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-[#111111]">
+                              <FontAwesomeIcon icon={faVideo} className="h-2.5 w-2.5" />
+                              Video
+                            </span>
+                          )}
+                          {prodQna.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={onOpenQnaTab}
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
+                                pendingQna > 0
+                                  ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
+                                  : "bg-[#F4F4F5] text-[#52525B] hover:text-[#111111]"
+                              }`}
+                            >
+                              <FontAwesomeIcon icon={faComments} className="h-2.5 w-2.5" />
+                              {prodQna.length} Q&amp;A
+                              {pendingQna > 0 ? ` (${pendingQna} new)` : ""}
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -553,7 +825,22 @@ export function ProductsCatalogTab({
                     )}
                   </div>
                 </div>
-              ));
+              );
+                  })}
+                  {hasMoreProducts && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleProductCount((c) => c + 25)}
+                        className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#111111] transition hover:bg-slate-50"
+                      >
+                        Show 25 more ({visibleProducts.length - visibleProductCount}{" "}
+                        remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              );
             })()
           )}
         </div>

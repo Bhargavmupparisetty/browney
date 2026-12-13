@@ -6,14 +6,18 @@ import { AppError, toErrorResponse } from "@/lib/errors";
 import { requireSellerSession } from "@/lib/firebase/session";
 import {
   detectImageMimeFromMagicBytes,
+  detectVideoMimeFromMagicBytes,
   uploadPrivateScreenshotBuffer,
   uploadPublicAssetBuffer,
+  uploadPublicVideoBuffer,
   validateImageMimeAndSize,
+  validateVideoMimeAndSize,
 } from "@/lib/storage/r2";
 import { getSellerById } from "@/modules/sellers/seller.service";
 
 const scopeSchema = z.enum([
   "seller_product",
+  "seller_product_video",
   "seller_upi",
   "seller_logo",
   "buyer_screenshot",
@@ -31,6 +35,30 @@ export async function POST(request: Request) {
     const scope = scopeSchema.parse(rawScope);
     if (!(file instanceof File)) {
       throw new AppError("VALIDATION_ERROR", "Image file is required.", 422);
+    }
+
+    if (scope === "seller_product_video") {
+      const session = await requireSellerSession();
+      const declaredVideoType = file.type || "video/mp4";
+      validateVideoMimeAndSize(declaredVideoType, file.size);
+
+      const videoBytes = new Uint8Array(await file.arrayBuffer());
+      const verifiedVideoMime = detectVideoMimeFromMagicBytes(videoBytes);
+      if (!verifiedVideoMime) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "Invalid video file content. Upload a real MP4, WebM, or MOV video.",
+          422
+        );
+      }
+
+      const uploaded = await uploadPublicVideoBuffer({
+        sellerId: session.uid,
+        contentType: verifiedVideoMime,
+        bytes: videoBytes,
+      });
+
+      return NextResponse.json({ ok: true, data: uploaded });
     }
 
     // Check declared size & MIME before buffering bytes into memory

@@ -158,6 +158,7 @@ export async function exportSellerLedgerCsv(sellerId: string): Promise<string> {
     "Buyer Name",
     "Buyer Email",
     "Buyer Phone",
+    "Address",
     "City",
     "State",
     "PIN Code",
@@ -194,6 +195,7 @@ export async function exportSellerLedgerCsv(sellerId: string): Promise<string> {
         csvCell(o.buyerName),
         csvCell(o.buyerEmail),
         csvCell(o.buyerPhone),
+        csvCell(o.shippingAddress?.line1 || ""),
         csvCell(o.shippingAddress?.city || ""),
         csvCell(o.shippingAddress?.state || ""),
         csvCell(o.shippingAddress?.pincode || ""),
@@ -203,5 +205,5 @@ export async function exportSellerLedgerCsv(sellerId: string): Promise<string> {
     );
   }
 
-  return rows.join("\n");
+  return "\uFEFF" + rows.join("\r\n");
 }

@@ -12,6 +12,7 @@ import {
   faBell,
   faBoxesStacked,
   faBriefcase,
+  faCamera,
   faChartLine,
   faCheck,
   faChevronDown,
@@ -39,14 +40,16 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { faInstagram, faTelegram } from "@fortawesome/free-brands-svg-icons";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
+import { LogoCropModal } from "@/components/dashboard/LogoCropModal";
 import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
 import { INDIAN_PHONE_REGEX, MAX_TELEGRAM_CHATS_PER_SELLER, RESERVED_SLUGS, SLUG_REGEX } from "@/config/constants";
 import {
+  normalizeStorefrontTemplate,
   STOREFRONT_TEMPLATE_OPTIONS,
   type StorefrontTemplate,
 } from "@/config/storefront-templates";
 import { signOutFirebaseClient } from "@/lib/firebase/client";
-import { formatByteSize, uploadImageToR2 } from "@/lib/storage/image-webp";
+import { formatByteSize, uploadImageToR2, uploadVideoToR2 } from "@/lib/storage/image-webp";
 import { detectUpiQrFromFile } from "@/lib/storage/qr-validate";
 import {
   isValidGoogleMapsUrl,
@@ -257,6 +260,13 @@ export function DashboardClient({
     initialProfile?.shopMapUrl || ""
   );
   const [locatingShop, setLocatingShop] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<{
+    tone: "ok" | "err";
+    text: string;
+  } | null>(null);
+  const [settingsSubTab, setSettingsSubTab] = useState<"studio" | "payments">(
+    "studio"
+  );
   const [instagram, setInstagram] = useState(
     initialProfile?.socialLinks?.instagram || ""
   );
@@ -269,28 +279,23 @@ export function DashboardClient({
     "PHYSICAL" | "PICKUP" | "BOTH"
   >(initialProfile?.defaultDeliveryType || "PHYSICAL");
   const [qrVerifiedUpi, setQrVerifiedUpi] = useState<string | null>(null);
+  const [upiPayeeName, setUpiPayeeName] = useState(
+    initialProfile?.upiPayeeName || ""
+  );
   const [slugCheck, setSlugCheck] = useState<{
     state: "idle" | "checking" | "available" | "taken";
     message?: string;
   }>({ state: "idle" });
   const [logoUrl, setLogoUrl] = useState(initialProfile?.logoUrl || "");
   const [storefrontTemplate, setStorefrontTemplate] = useState<StorefrontTemplate>(
-    initialProfile?.template || "GLOOMBOOK_GALLERY"
+    normalizeStorefrontTemplate(initialProfile?.template)
   );
   const [uploadingQr, setUploadingQr] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
-  const [showOptionalSettings, setShowOptionalSettings] = useState(
-    Boolean(
-      initialProfile?.bio ||
-        initialProfile?.goals ||
-        initialProfile?.shopLocation ||
-        initialProfile?.shopMapUrl ||
-        initialProfile?.logoUrl ||
-        initialProfile?.socialLinks?.instagram ||
-        initialProfile?.socialLinks?.website
-    )
-  );
+  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
+  const [showOptionalSettings, setShowOptionalSettings] = useState(true);
   const [savingProfile, setSavingProfile] = useState(false);
+  const [justSavedSettings, setJustSavedSettings] = useState(false);
   const [complianceAccepted, setComplianceAccepted] = useState(
     Boolean(initialProfile)
   );
@@ -308,6 +313,111 @@ export function DashboardClient({
     tone: "ok" | "err";
     text: string;
   } | null>(null);
+
+  const onboardingDraftKey = `gloombook_onboarding_draft_${userProfile.uid}`;
+  const draftHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (!onboardingMode || initialProfile) {
+      draftHydratedRef.current = true;
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(onboardingDraftKey);
+      if (raw) {
+        const draft = JSON.parse(raw) as Record<string, unknown>;
+        if (typeof draft.businessName === "string") setBusinessName(draft.businessName);
+        if (typeof draft.slug === "string") setSlug(draft.slug);
+        if (typeof draft.slugTouched === "boolean") setSlugTouched(draft.slugTouched);
+        if (typeof draft.logoUrl === "string") setLogoUrl(draft.logoUrl);
+        if (typeof draft.contactEmail === "string") setContactEmail(draft.contactEmail);
+        if (typeof draft.contactPhone === "string") setContactPhone(draft.contactPhone);
+        if (typeof draft.showPhonePublicly === "boolean") {
+          setShowPhonePublicly(draft.showPhonePublicly);
+        }
+        if (typeof draft.upiId === "string") setUpiId(draft.upiId);
+        if (typeof draft.upiQrUrl === "string") setUpiQrUrl(draft.upiQrUrl);
+        if (typeof draft.upiPayeeName === "string") setUpiPayeeName(draft.upiPayeeName);
+        if (
+          draft.defaultDeliveryType === "PHYSICAL" ||
+          draft.defaultDeliveryType === "PICKUP" ||
+          draft.defaultDeliveryType === "BOTH"
+        ) {
+          setDefaultDeliveryType(draft.defaultDeliveryType);
+        }
+        if (typeof draft.bio === "string") setBio(draft.bio);
+        if (typeof draft.goals === "string") setGoals(draft.goals);
+        if (typeof draft.shopLocation === "string") setShopLocation(draft.shopLocation);
+        if (typeof draft.shopMapUrl === "string") setShopMapUrl(draft.shopMapUrl);
+        if (typeof draft.instagram === "string") setInstagram(draft.instagram);
+        if (typeof draft.website === "string") setWebsite(draft.website);
+        if (
+          draft.onboardingStep === 1 ||
+          draft.onboardingStep === 2 ||
+          draft.onboardingStep === 3
+        ) {
+          setOnboardingStep(draft.onboardingStep);
+        }
+      }
+    } catch {
+      // Ignore malformed local draft
+    } finally {
+      draftHydratedRef.current = true;
+    }
+  }, [onboardingDraftKey, onboardingMode, initialProfile]);
+
+  useEffect(() => {
+    if (!draftHydratedRef.current || !onboardingMode || profile) return;
+    try {
+      window.localStorage.setItem(
+        onboardingDraftKey,
+        JSON.stringify({
+          onboardingStep,
+          businessName,
+          slug,
+          slugTouched,
+          logoUrl,
+          contactEmail,
+          contactPhone,
+          showPhonePublicly,
+          upiId,
+          upiQrUrl,
+          upiPayeeName,
+          defaultDeliveryType,
+          bio,
+          goals,
+          shopLocation,
+          shopMapUrl,
+          instagram,
+          website,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    onboardingDraftKey,
+    onboardingMode,
+    profile,
+    onboardingStep,
+    businessName,
+    slug,
+    slugTouched,
+    logoUrl,
+    contactEmail,
+    contactPhone,
+    showPhonePublicly,
+    upiId,
+    upiQrUrl,
+    upiPayeeName,
+    defaultDeliveryType,
+    bio,
+    goals,
+    shopLocation,
+    shopMapUrl,
+    instagram,
+    website,
+  ]);
 
   const normalizedLoginEmail = (userProfile.primaryEmail || sellerEmail)
     .trim()
@@ -356,10 +466,12 @@ export function DashboardClient({
   const [prodVariants, setProdVariants] = useState("");
   const [prodStockCount, setProdStockCount] = useState("");
   const [prodImageUrls, setProdImageUrls] = useState<string[]>([]);
+  const [prodVideoUrl, setProdVideoUrl] = useState("");
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
   const [deletingProdId, setDeletingProdId] = useState<string | null>(null);
   const [uploadingProdImg, setUploadingProdImg] = useState(false);
+  const [uploadingProdVideo, setUploadingProdVideo] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
   const [productView, setProductView] = useState<"list" | "form">("list");
   const [productSearch, setProductSearch] = useState("");
@@ -414,12 +526,13 @@ export function DashboardClient({
       if (publicUrl) {
         setUpiQrUrl(publicUrl);
         setQrVerifiedUpi(scan.upiId);
+        setUpiPayeeName(scan.payeeName || "");
         if (!upiId.trim() || !isValidUpiId(upiId)) {
           setUpiId(scan.upiId);
         }
         setBannerMsg({
           tone: "ok",
-          text: `Valid UPI QR detected (${scan.upiId}) & uploaded (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}). Click Save Storefront Settings.`,
+          text: `Valid UPI QR detected (${scan.upiId}${scan.payeeName ? ` · Payee: ${scan.payeeName}` : ""}) & uploaded (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}). Click Save Storefront Settings.`,
           scope: "settings",
         });
       }
@@ -434,9 +547,15 @@ export function DashboardClient({
     }
   }
 
-  async function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+  function handleLogoFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+    setBannerMsg(null);
+    setPendingLogoFile(file);
+  }
+
+  async function handleUploadCroppedLogo(file: File) {
     setUploadingLogo(true);
     setBannerMsg(null);
 
@@ -447,6 +566,7 @@ export function DashboardClient({
       });
       if (publicUrl) {
         setLogoUrl(publicUrl);
+        setPendingLogoFile(null);
         setBannerMsg({
           tone: "ok",
           text: `Brand logo uploaded (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}). Click Save Storefront Settings to publish.`,
@@ -679,7 +799,9 @@ export function DashboardClient({
       return;
     }
 
+    const isInitialPublish = !profile;
     setSavingProfile(true);
+    setJustSavedSettings(false);
     setBannerMsg(null);
 
     try {
@@ -699,6 +821,7 @@ export function DashboardClient({
           socialLinks: { instagram, website },
           upiId: cleanUpiId,
           upiQrUrl,
+          upiPayeeName: upiPayeeName.trim(),
           logoUrl,
           defaultDeliveryType,
           template: storefrontTemplate,
@@ -711,9 +834,18 @@ export function DashboardClient({
 
       setProfile(json.data.profile);
       setSlug(json.data.profile.slug);
+      try {
+        window.localStorage.removeItem(onboardingDraftKey);
+      } catch {
+        // Ignore storage errors
+      }
+      setJustSavedSettings(true);
+      setTimeout(() => setJustSavedSettings(false), 2500);
       setBannerMsg({
         tone: "ok",
-        text: `Storefront published at /gloombook/${json.data.profile.slug}`,
+        text: isInitialPublish
+          ? `Storefront published at /gloombook/${json.data.profile.slug}`
+          : "Settings saved cleanly.",
         scope: "settings",
       });
       if (onboardingMode && onboardingStep === 3) {
@@ -842,6 +974,64 @@ export function DashboardClient({
     };
   }, [generatedTgLink, tgPollBaselineCount]);
 
+  // Smart focus sync: silently refreshes only the active tab when the seller switches back
+  // (e.g. after tapping Confirm/Reject/Undo or /stock in Telegram), throttled by a 15s cooldown.
+  const lastFocusSyncRef = useRef(0);
+  useEffect(() => {
+    if (onboardingMode || !profile) return;
+    if (activeTab !== "orders" && activeTab !== "products" && activeTab !== "qna") {
+      return;
+    }
+
+    async function syncActiveTab(force = false) {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState !== "visible"
+      ) {
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastFocusSyncRef.current < 15000) return;
+      lastFocusSyncRef.current = now;
+
+      try {
+        if (activeTab === "orders") {
+          const res = await fetch("/api/seller/orders", { cache: "no-store" });
+          const json = await res.json();
+          if (res.ok && json?.ok && json.data) {
+            setOrders(json.data.orders);
+            setAnalytics(json.data.analytics);
+          }
+        } else if (activeTab === "products") {
+          const res = await fetch("/api/seller/products", { cache: "no-store" });
+          const json = await res.json();
+          if (res.ok && json?.ok && json.data?.products) {
+            setProducts(json.data.products);
+          }
+        } else if (activeTab === "qna") {
+          const res = await fetch("/api/seller/qna", { cache: "no-store" });
+          const json = await res.json();
+          if (res.ok && json?.ok && json.data?.qna) {
+            setQnaList(json.data.qna);
+          }
+        }
+      } catch {
+        // Silent fallback: keep current client state
+      }
+    }
+
+    function onFocusOrVisible() {
+      void syncActiveTab(false);
+    }
+
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    return () => {
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [onboardingMode, profile, activeTab]);
+
   async function handleSaveUserProfile(e: React.FormEvent) {
     e.preventDefault();
     const cleanName = profileName.trim();
@@ -853,10 +1043,10 @@ export function DashboardClient({
       });
       return;
     }
-    if (cleanPhone && !INDIAN_PHONE_REGEX.test(cleanPhone)) {
+    if (!INDIAN_PHONE_REGEX.test(cleanPhone)) {
       setUserProfileFeedback({
         tone: "err",
-        text: "Enter a valid 10-digit Indian mobile number (starting with 6–9) or leave blank.",
+        text: "Enter a valid 10-digit Indian mobile number (starting with 6–9).",
       });
       return;
     }
@@ -1229,6 +1419,36 @@ export function DashboardClient({
     }
   }
 
+  async function handleProductVideoUpload(
+    e: React.ChangeEvent<HTMLInputElement>
+  ) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingProdVideo(true);
+    setBannerMsg(null);
+
+    try {
+      const { publicUrl, sizeBytes } = await uploadVideoToR2({ file });
+      if (publicUrl) {
+        setProdVideoUrl(publicUrl);
+        setBannerMsg({
+          tone: "ok",
+          text: `Product video uploaded (${formatByteSize(sizeBytes)}).`,
+          scope: "products",
+        });
+      }
+    } catch (err) {
+      setBannerMsg({
+        tone: "err",
+        text: err instanceof Error ? err.message : "Product video upload failed.",
+        scope: "products",
+      });
+    } finally {
+      e.target.value = "";
+      setUploadingProdVideo(false);
+    }
+  }
+
   function startEditProduct(prod: Product) {
     setEditingProductId(prod.id);
     setProdTitle(prod.title);
@@ -1242,6 +1462,7 @@ export function DashboardClient({
         ? prod.imageUrls.slice(0, 3)
         : [prod.imageUrl]
     );
+    setProdVideoUrl(prod.videoUrl || "");
     setConfirmDeleteProdId(null);
     setBannerMsg(null);
     setProductView("form");
@@ -1259,6 +1480,47 @@ export function DashboardClient({
     setProdVariants("");
     setProdStockCount("");
     setProdImageUrls([]);
+    setProdVideoUrl("");
+  }
+
+  async function handleSaveInlineLocation(
+    nextLocation: string,
+    nextMapUrl: string
+  ) {
+    const cleanLoc = nextLocation.trim();
+    const cleanMap = nextMapUrl.trim();
+    setShopLocation(cleanLoc);
+    setShopMapUrl(cleanMap);
+
+    if (!profile) return;
+
+    const res = await fetch("/api/seller/profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        slug: profile.slug,
+        businessName: profile.businessName,
+        contactEmail: profile.contactEmail || sellerEmail,
+        contactPhone: profile.contactPhone || contactPhone,
+        showPhonePublicly: profile.showPhonePublicly ?? showPhonePublicly,
+        bio: profile.bio || bio,
+        goals: profile.goals || goals,
+        shopLocation: cleanLoc,
+        shopMapUrl: cleanMap,
+        socialLinks: profile.socialLinks || { instagram, website },
+        upiId: profile.upiId || upiId,
+        upiQrUrl: profile.upiQrUrl || upiQrUrl,
+        upiPayeeName: profile.upiPayeeName || upiPayeeName,
+        logoUrl: profile.logoUrl || logoUrl,
+        defaultDeliveryType: profile.defaultDeliveryType || defaultDeliveryType,
+        template: profile.template || storefrontTemplate,
+      }),
+    });
+    const json = await res.json();
+    if (!res.ok || !json.ok) {
+      throw new Error(json?.error?.message || "Could not save location.");
+    }
+    setProfile(json.data.profile);
   }
 
   async function handleSaveProduct(e: React.FormEvent) {
@@ -1298,6 +1560,7 @@ export function DashboardClient({
         priceInr: Number(prodPrice),
         imageUrl: prodImageUrls[0],
         imageUrls: prodImageUrls.slice(0, 3),
+        videoUrl: prodVideoUrl,
         productType: prodType,
         variants: parsedVariants,
         ...(editingProductId ? {} : { inStock: true }),
@@ -1400,7 +1663,7 @@ export function DashboardClient({
 
   async function handleVerifyOrder(
     orderId: string,
-    nextStatus: "CONFIRMED" | "SHIPPED" | "REJECTED",
+    nextStatus: "PENDING" | "CONFIRMED" | "SHIPPED" | "REJECTED",
     shippingMeta?: { trackingNumber?: string; trackingUrl?: string }
   ) {
     setProcessingOrderId(orderId);
@@ -1909,6 +2172,12 @@ export function DashboardClient({
           <OrdersAnalyticsTab
             orders={orders}
             analytics={analytics}
+            sellerMeta={{
+              businessName: profile?.businessName || businessName || "Gloombook Studio",
+              slug: profile?.slug || slug || "store",
+              contactEmail: profile?.contactEmail || contactEmail,
+              contactPhone: profile?.contactPhone || contactPhone,
+            }}
             orderFilter={orderFilter}
             setOrderFilter={setOrderFilter}
             orderMonthFilter={orderMonthFilter}
@@ -1945,10 +2214,9 @@ export function DashboardClient({
             setProdType={setProdType}
             shopLocation={shopLocation}
             shopMapUrl={shopMapUrl}
-            onJumpToLocationSettings={() => {
-              setShowOptionalSettings(true);
-              setActiveTab("settings");
-            }}
+            onSaveInlineLocation={handleSaveInlineLocation}
+            qnaList={qnaList}
+            onOpenQnaTab={() => setActiveTab("qna")}
             prodVariants={prodVariants}
             setProdVariants={setProdVariants}
             prodStockCount={prodStockCount}
@@ -1957,6 +2225,10 @@ export function DashboardClient({
             setProdImageUrls={setProdImageUrls}
             uploadingProdImg={uploadingProdImg}
             handleProductImgUpload={handleProductImgUpload}
+            prodVideoUrl={prodVideoUrl}
+            setProdVideoUrl={setProdVideoUrl}
+            uploadingProdVideo={uploadingProdVideo}
+            handleProductVideoUpload={handleProductVideoUpload}
             bannerMsg={bannerMsg}
             savingProduct={savingProduct}
             productSearch={productSearch}
@@ -1986,7 +2258,7 @@ export function DashboardClient({
             GUIDED FIRST-TIME ONBOARDING CHECKLIST
             =================================================================== */}
         {onboardingMode && onboardingStep <= 5 && (
-          <aside className="mx-auto w-full max-w-4xl px-4 pt-5 sm:px-6 lg:pt-7">
+          <aside className="mx-auto w-full max-w-2xl pt-5 lg:pt-7">
             <div className="px-1 py-2 sm:px-2">
               <div className="mb-3 flex items-center justify-between gap-4">
                 <p className="text-[11px] font-semibold tracking-[0.16em] text-[#475569] uppercase">Launch checklist</p>
@@ -1995,7 +2267,7 @@ export function DashboardClient({
               <div className="grid grid-cols-5 gap-1 sm:gap-3">
                 {[
                   { step: 1 as const, label: "Your profile", detail: "Owner details" },
-                  { step: 2 as const, label: "Studio setup", detail: "Name, URL & template" },
+                  { step: 2 as const, label: "Studio setup", detail: "Logo, name & URL" },
                   { step: 3 as const, label: "Payments", detail: "UPI & storefront details" },
                   { step: 4 as const, label: "Telegram", detail: "Order alerts & controls" },
                   { step: 5 as const, label: "Launch", detail: "Go live" },
@@ -2054,39 +2326,34 @@ export function DashboardClient({
           <div
             className={
               onboardingMode
-                ? onboardingStep === 3 || onboardingStep === 4
-                  ? "mx-auto max-w-lg space-y-5 py-8"
-                  : "mx-auto max-w-lg py-6"
+                ? "mx-auto w-full max-w-2xl space-y-5 py-6 sm:py-8"
                 : "grid grid-cols-1 gap-6 py-8 lg:grid-cols-12 lg:gap-8"
             }
           >
             {(!onboardingMode || onboardingStep === 2 || onboardingStep === 3) && (
             <form
               onSubmit={handleSaveProfile}
-              className={`min-w-0 space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 ${
-                onboardingMode ? "" : "lg:col-span-7"
+              className={`min-w-0 space-y-6 ${
+                onboardingMode
+                  ? ""
+                  : "rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 lg:col-span-7"
               }`}
             >
+              {(!onboardingMode || onboardingStep === 3) && (
               <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 pb-4">
                 <div>
-                  <h2 className="font-display-brief text-lg font-bold text-[#0F172A] sm:text-xl">
+                  <h2 className="font-display-brief text-xl font-bold text-[#111111] sm:text-2xl">
                     {onboardingMode
-                      ? onboardingStep === 2
-                        ? "Set Up Your Studio"
-                        : "Connect Payments & Details"
+                      ? "Connect Payments & Details"
                       : "Storefront & Direct UPI Settings"}
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#475569]">
+                  <p className="mt-1 text-xs text-[#52525B]">
                     {onboardingMode
                       ? "Required to publish your store. Add optional details anytime."
                       : "Manage your public storefront identity, direct UPI checkout, and theme."}
                   </p>
                 </div>
-                {onboardingMode ? (
-                  <span className="shrink-0 rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#334155]">
-                    Step {onboardingStep} of 5
-                  </span>
-                ) : profile ? (
+                {!onboardingMode && (profile ? (
                   <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                     Store Live
@@ -2095,17 +2362,126 @@ export function DashboardClient({
                   <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
                     Draft
                   </span>
-                )}
+                ))}
               </div>
+              )}
 
-              {/* Section 1: Required to Go Live */}
+              {/* Clean 2-tab separation in Settings: Studio & Branding vs Payments */}
+              {!onboardingMode && (
+                <div className="inline-flex w-full rounded-xl bg-[#F4F4F5] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubTab("studio")}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      settingsSubTab === "studio"
+                        ? "bg-white text-[#111111] shadow-2xs"
+                        : "text-[#52525B] hover:text-[#111111]"
+                    }`}
+                  >
+                    Studio &amp; Branding
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSubTab("payments")}
+                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      settingsSubTab === "payments"
+                        ? "bg-white text-[#111111] shadow-2xs"
+                        : "text-[#52525B] hover:text-[#111111]"
+                    }`}
+                  >
+                    Payments &amp; UPI
+                  </button>
+                </div>
+              )}
+
+              {/* Section 1: Studio Identity (Logo at Top + Business Name + URL) */}
               <div className="space-y-4">
+                {((onboardingMode && onboardingStep === 2) ||
+                  (!onboardingMode && settingsSubTab === "studio")) && (
+                <>
+                {/* Minimal Instagram-style Store Logo Picker */}
+                <div className="flex items-center justify-between gap-4 border-b border-slate-200/80 pb-5">
+                  <div className="flex min-w-0 items-center gap-3.5">
+                    <label
+                      className="group relative shrink-0 cursor-pointer"
+                      title="Upload store logo"
+                    >
+                      <div
+                        className={`flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border transition ${
+                          logoUrl
+                            ? "border-slate-200 bg-white ring-2 ring-slate-900/10 ring-offset-2"
+                            : "border-slate-200 bg-[#F4F4F5] group-hover:border-slate-300"
+                        }`}
+                      >
+                        {logoUrl ? (
+                          /* eslint-disable-next-line @next/next/no-img-element */
+                          <img
+                            src={logoUrl}
+                            alt="Seller Brand Logo"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <span className="text-lg font-semibold text-[#52525B]">
+                            {(businessName.trim() || "S").charAt(0).toUpperCase()}
+                          </span>
+                        )}
+                      </div>
+                      <span className="absolute right-0 bottom-0 flex h-6 w-6 items-center justify-center rounded-full border border-slate-200 bg-white text-[#111111] shadow-xs transition group-hover:scale-105">
+                        <FontAwesomeIcon icon={faCamera} className="h-2.5 w-2.5" />
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleLogoFileChange}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium text-[#111111]">
+                        Store Logo{" "}
+                        <span className="font-normal text-[#52525B]">
+                          (Optional)
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-[#52525B]">
+                        PNG, JPG, WebP, SVG
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <label className="inline-flex h-9 cursor-pointer items-center justify-center rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-[#111111] transition hover:bg-slate-50">
+                      {uploadingLogo
+                        ? "Uploading..."
+                        : logoUrl
+                          ? "Change"
+                          : "Upload photo"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleLogoFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                    {logoUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setLogoUrl("")}
+                        className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#52525B] transition hover:bg-slate-50 hover:text-red-600"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="min-w-0">
-                    <label className="mb-1.5 block text-xs font-semibold text-[#1E293B]">
+                    <label className="mb-1.5 block text-xs font-medium text-[#3F3F46]">
                       Business Name <span className="text-red-500">*</span>
                     </label>
-                    <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                    <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                       <FontAwesomeIcon
                         icon={faBriefcase}
                         className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2117,19 +2493,7 @@ export function DashboardClient({
                         maxLength={80}
                         value={businessName}
                         placeholder="e.g. Kora Clay Studio"
-                        onChange={(e) => {
-                          const nextName = e.target.value;
-                          setBusinessName(nextName);
-                          if (!slugTouched) {
-                            setSlug(
-                              nextName
-                                .toLowerCase()
-                                .replace(/[^a-z0-9]+/g, "-")
-                                .replace(/^-+|-+$/g, "")
-                                .slice(0, 40)
-                            );
-                          }
-                        }}
+                        onChange={(e) => setBusinessName(e.target.value)}
                         className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
@@ -2137,7 +2501,7 @@ export function DashboardClient({
 
                   <div className="min-w-0">
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-[#1E293B]">
+                      <label className="text-xs font-medium text-[#3F3F46]">
                         Storefront URL <span className="text-red-500">*</span>
                       </label>
                       {slugCheck.state === "checking" && (
@@ -2160,10 +2524,10 @@ export function DashboardClient({
                       className={`flex h-10 items-center overflow-hidden rounded-xl border bg-white transition-colors focus-within:ring-2 ${
                         slugCheck.state === "taken"
                           ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/15"
-                          : "border-slate-200 focus-within:border-[#0F172A] focus-within:ring-[#0F172A]/10"
+                          : "border-slate-200 focus-within:border-slate-400 focus-within:ring-slate-900/5"
                       }`}
                     >
-                      <span className="flex h-full shrink-0 items-center border-r border-slate-200 bg-[#F1F5F9] px-2.5 text-xs font-medium text-[#334155]">
+                      <span className="flex h-full shrink-0 items-center border-r border-slate-200 bg-[#F4F4F5] px-2.5 text-xs font-medium text-[#52525B]">
                         /gloombook/
                       </span>
                       <input
@@ -2184,21 +2548,30 @@ export function DashboardClient({
                         onBlur={() =>
                           setSlug((prev) => prev.replace(/^-+|-+$/g, ""))
                         }
-                        className="min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent px-3 text-sm text-[#111111] placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
-                    {slugCheck.state === "taken" && slugCheck.message && (
+                    {slugCheck.state === "taken" && slugCheck.message ? (
                       <p className="mt-1 truncate text-[11px] font-medium text-red-600">
                         {slugCheck.message}
+                      </p>
+                    ) : (
+                      <p className="mt-1 text-[11px] text-[#52525B]">
+                        ⓘ Your public store link (like a username) to share with buyers.
                       </p>
                     )}
                   </div>
                 </div>
+                </>
+                )}
 
+                {((onboardingMode && onboardingStep === 3) ||
+                  (!onboardingMode && settingsSubTab === "payments")) && (
+                <>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="min-w-0">
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-[#1E293B]">
+                      <label className="text-xs font-medium text-[#3F3F46]">
                         Contact Email <span className="text-red-500">*</span>
                       </label>
                       {isLoginEmailMatch && !showAlternateEmail ? (
@@ -2280,7 +2653,7 @@ export function DashboardClient({
                         </span>
                       </div>
                     ) : (
-                      <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                         <FontAwesomeIcon
                           icon={faEnvelope}
                           className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2350,7 +2723,7 @@ export function DashboardClient({
 
                   <div className="min-w-0">
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="text-xs font-semibold text-[#1E293B]">
+                      <label className="text-xs font-medium text-[#3F3F46]">
                         Phone Number <span className="text-red-500">*</span>
                       </label>
                       {contactPhone.length > 0 &&
@@ -2360,7 +2733,7 @@ export function DashboardClient({
                           </span>
                         )}
                     </div>
-                    <div className="flex h-10 items-center overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                    <div className="flex h-10 items-center overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                       <span className="tabular-nums flex h-full shrink-0 items-center gap-1.5 border-r border-slate-200 bg-[#F1F5F9] px-2.5 text-xs font-medium text-[#334155]">
                         <FontAwesomeIcon
                           icon={faPhone}
@@ -2396,7 +2769,6 @@ export function DashboardClient({
                   </div>
                 </div>
 
-                {(!onboardingMode || onboardingStep >= 3) && (
                 <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4">
                   <p className="text-xs text-[#334155]">
                     <strong className="font-semibold text-[#0F172A]">Direct UPI Payment</strong> — provide a UPI ID, a UPI QR image, or both.
@@ -2404,7 +2776,7 @@ export function DashboardClient({
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="min-w-0">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-[#1E293B]">
+                        <label className="text-xs font-medium text-[#3F3F46]">
                           Direct UPI ID <span className="font-normal text-[#475569]">(or QR)</span>
                         </label>
                         {upiId.trim().length > 0 && (
@@ -2419,7 +2791,7 @@ export function DashboardClient({
                           </span>
                         )}
                       </div>
-                      <div className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                         <FontAwesomeIcon
                           icon={faWallet}
                           className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2450,12 +2822,12 @@ export function DashboardClient({
 
                     <div className="min-w-0">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-[#1E293B]">
+                        <label className="text-xs font-medium text-[#3F3F46]">
                           UPI QR Image <span className="font-normal text-[#475569]">(or ID)</span>
                         </label>
-                      {qrVerifiedUpi && (
+                      {(qrVerifiedUpi || upiPayeeName) && (
                         <span className="truncate text-[11px] font-semibold text-emerald-700">
-                          ✓ QR verified
+                          ✓ QR verified{upiPayeeName ? ` · ${upiPayeeName}` : ""}
                         </span>
                       )}
                     </div>
@@ -2493,89 +2865,228 @@ export function DashboardClient({
                   </div>
                 </div>
                 </div>
+                </>
                 )}
                 </div>
 
-              {(!onboardingMode || onboardingStep === 2) && (
+              {((onboardingMode && onboardingStep === 2) ||
+                (!onboardingMode && settingsSubTab === "studio")) && (
               <>
-              {/* Section 2: Storefront Template */}
-              <section className="overflow-hidden rounded-xl border border-slate-200/90 bg-[#F8FAFC] p-4">
-                <div className="mb-3 flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-semibold text-[#0F172A]">Choose a storefront template</p>
-                    <p className="mt-0.5 text-[11px] text-[#475569]">Pick the visual direction customers will see on your public store.</p>
-                  </div>
-                  <span className="shrink-0 rounded-full bg-[#0F172A] px-2.5 py-1 text-[10px] font-semibold text-white">
-                    {STOREFRONT_TEMPLATE_OPTIONS.find((item) => item.id === storefrontTemplate)?.name}
+                {/* Storefront Theme Picker (Post-setup Studio Settings — extensible registry) */}
+                {!onboardingMode && settingsSubTab === "studio" && (
+                  <section className="space-y-3 border-t border-slate-200/80 pt-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-[#111111]">
+                          Storefront Theme
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-[#52525B]">
+                          Choose how buyers experience your public storefront &amp; product pages.
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-[#111111] px-2.5 py-1 text-[10px] font-medium text-white">
+                        {STOREFRONT_TEMPLATE_OPTIONS.find(
+                          (item) => item.id === normalizeStorefrontTemplate(storefrontTemplate)
+                        )?.name || "Minimal Studio"}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {STOREFRONT_TEMPLATE_OPTIONS.map((theme) => {
+                        const isSelected =
+                          normalizeStorefrontTemplate(storefrontTemplate) === theme.id;
+                        const pv = theme.preview;
+                        const label = businessName.trim() || "Your Studio";
+                        const initial = label.charAt(0).toUpperCase();
+
+                        return (
+                          <button
+                            key={theme.id}
+                            type="button"
+                            onClick={() => setStorefrontTemplate(theme.id)}
+                            className={`group flex flex-col overflow-hidden rounded-xl border p-2.5 text-left transition-all ${
+                              isSelected
+                                ? "border-[#111111] bg-white shadow-sm ring-2 ring-[#111111]/15"
+                                : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs"
+                            }`}
+                          >
+                            {/* Pure-CSS Miniature Storefront Wireframe */}
+                            <div
+                              style={{ backgroundColor: pv.canvasBg }}
+                              className="mb-2.5 flex h-[118px] flex-col justify-between overflow-hidden rounded-lg border border-slate-200/80 p-2.5"
+                            >
+                              {/* Mini Header */}
+                              <div
+                                style={{
+                                  backgroundColor: pv.headerBg,
+                                  borderColor: pv.headerBorder,
+                                }}
+                                className="flex items-center justify-between gap-1.5 rounded-md border px-2 py-1"
+                              >
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <span
+                                    style={{
+                                      backgroundColor: pv.brandBg,
+                                      color: pv.brandText,
+                                    }}
+                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[7px] font-bold"
+                                  >
+                                    {initial}
+                                  </span>
+                                  <span
+                                    style={{ color: "#111111" }}
+                                    className={`truncate text-[9px] font-semibold ${
+                                      pv.serifTitle
+                                        ? "font-serif"
+                                        : pv.uppercaseTitle
+                                          ? "uppercase tracking-wider"
+                                          : ""
+                                    }`}
+                                  >
+                                    {label}
+                                  </span>
+                                </div>
+                                <span
+                                  style={{
+                                    backgroundColor: pv.pillBg,
+                                    color: pv.pillText,
+                                  }}
+                                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[7px] font-semibold"
+                                >
+                                  {theme.tagline.split(" ")[0]}
+                                </span>
+                              </div>
+
+                              {/* Mini 3-Card Product Row */}
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {[0, 1, 2].map((idx) => (
+                                  <div
+                                    key={idx}
+                                    style={{
+                                      backgroundColor: pv.cardBg,
+                                      borderColor: pv.cardBorder,
+                                      borderRadius: pv.cardRadius,
+                                      boxShadow: pv.cardShadow,
+                                    }}
+                                    className="overflow-hidden border p-1"
+                                  >
+                                    <div
+                                      style={{ backgroundColor: pv.imageWellBg }}
+                                      className="mb-1 h-8 w-full rounded-sm"
+                                    />
+                                    <div className="h-1 w-3/4 rounded-full bg-slate-800/75" />
+                                    <div className="mt-1 flex items-center justify-between">
+                                      <span className="h-1 w-1/3 rounded-full bg-slate-500/70" />
+                                      <span
+                                        style={{
+                                          backgroundColor: pv.ctaBg,
+                                          color: pv.ctaText,
+                                          borderColor: pv.cardBorder,
+                                        }}
+                                        className="rounded border px-1 text-[6px] font-bold"
+                                      >
+                                        +
+                                      </span>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-[#111111]">
+                                {theme.name}
+                              </span>
+                              {isSelected && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-medium text-white">
+                                  <FontAwesomeIcon
+                                    icon={faCheck}
+                                    className="h-2.5 w-2.5"
+                                  />
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#52525B]">
+                              {theme.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+              {/* Default Delivery Type Toggle */}
+              <div className="space-y-1.5 border-t border-slate-200/80 pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-[#111111]">
+                    Default Delivery Type
+                  </label>
+                  <span className="text-[11px] text-[#52525B]">
+                    Pre-selected for new products
                   </span>
                 </div>
-                <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:thin]">
-                  {STOREFRONT_TEMPLATE_OPTIONS.map((template) => {
-                    const selected = storefrontTemplate === template.id;
-                    return (
-                      <button
-                        key={template.id}
-                        type="button"
-                        onClick={() => setStorefrontTemplate(template.id)}
-                        className={`group relative w-[250px] shrink-0 snap-start overflow-hidden rounded-xl border p-2.5 text-left transition-all sm:w-[270px] ${
-                          selected
-                            ? "border-[#0F172A] bg-white shadow-sm ring-2 ring-[#0F172A]/15"
-                            : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-xs"
-                        }`}
-                      >
-                        <div className={`relative mb-2.5 h-[132px] overflow-hidden rounded-lg border ${template.previewClass}`}>
-                          {/* A storefront-like thumbnail: photographic product hero with page chrome. */}
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={template.previewImage} alt={`${template.name} storefront preview`} loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
-                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/25" />
-                          <div className="absolute inset-x-0 top-0 flex h-7 items-center justify-between border-b border-white/20 bg-black/25 px-2.5 text-white backdrop-blur-[2px]">
-                            <span className="text-[9px] font-semibold tracking-wide">{template.name.toUpperCase()}</span>
-                            <span className="flex gap-1"><i className="h-1 w-1 rounded-full bg-white/80" /><i className="h-1 w-1 rounded-full bg-white/60" /><i className="h-1 w-1 rounded-full bg-white/40" /></span>
-                          </div>
-                          <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2 text-white">
-                            <span className="max-w-[165px] text-left text-xs font-semibold leading-snug drop-shadow">{template.mood}</span>
-                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[8px] font-bold text-slate-900">SHOP</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#0F172A]">{template.name}</span>
-                          {selected && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
-                              <FontAwesomeIcon icon={faCheck} className="h-2.5 w-2.5" />
-                              Active
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#475569]">{template.description}</p>
-                      </button>
-                    );
-                  })}
+                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200/80 bg-[#F4F4F5] p-1">
+                  {[
+                    {
+                      value: "PHYSICAL" as const,
+                      label: "Deliverable",
+                    },
+                    {
+                      value: "PICKUP" as const,
+                      label: "Store Pickup",
+                    },
+                    {
+                      value: "BOTH" as const,
+                      label: "Both",
+                    },
+                  ].map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => {
+                        setDefaultDeliveryType(opt.value);
+                        if (!editingProductId) {
+                          setProdType(
+                            opt.value === "PICKUP"
+                              ? "PICKUP"
+                              : opt.value === "BOTH"
+                                ? "BOTH"
+                                : "PHYSICAL"
+                          );
+                        }
+                      }}
+                      className={`h-9 rounded-lg px-2 text-xs font-medium transition-all ${
+                        defaultDeliveryType === opt.value
+                          ? "bg-white font-semibold text-[#111111] shadow-xs ring-1 ring-slate-200/80"
+                          : "text-[#52525B] hover:bg-white/60 hover:text-[#111111]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
                 </div>
-              </section>
-              </>
-              )}
+              </div>
 
-              {(!onboardingMode || onboardingStep >= 3) && (
-              <>
-              {/* Section 3: Optional Storefront Details (Collapsible) */}
-              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-[#F8FAFC]">
+              {/* Section 3: Optional Storefront Details (Collapsible, open by default) */}
+              <div className="border-t border-slate-200/80 pt-5">
                 <button
                   type="button"
                   onClick={() => setShowOptionalSettings((prev) => !prev)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-100/80"
+                  className="flex w-full items-center justify-between gap-3 py-1.5 text-left transition-colors hover:opacity-80"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold text-[#0F172A]">
+                    <p className="text-xs font-semibold text-[#111111]">
                       Optional Storefront Details
                     </p>
-                    <p className="truncate text-[11px] text-[#475569]">
-                      Brand logo, bio, shipping note, stall location, and social links
+                    <p className="truncate text-[11px] text-[#52525B]">
+                      Bio, shipping note, stall location, and social links
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-mono-tabular rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-[#334155]">
+                    <span className="font-mono-tabular rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B]">
                       {[
-                        logoUrl,
                         bio,
                         goals,
                         shopLocation,
@@ -2583,11 +3094,11 @@ export function DashboardClient({
                         instagram,
                         website,
                       ].filter((v) => Boolean(v && v.trim())).length}
-                      /7
+                      /6
                     </span>
                     <FontAwesomeIcon
                       icon={faChevronDown}
-                      className={`h-3 w-3 text-[#334155] transition-transform duration-200 ${
+                      className={`h-3 w-3 text-[#52525B] transition-transform duration-200 ${
                         showOptionalSettings ? "rotate-180" : ""
                       }`}
                     />
@@ -2595,63 +3106,18 @@ export function DashboardClient({
                 </button>
 
                 {showOptionalSettings && (
-                  <div className="space-y-4 border-t border-slate-200/80 bg-white p-4">
-                    <div>
-                      <label className="mb-1.5 block text-xs font-semibold text-[#1E293B]">
-                        Store Brand Logo
-                      </label>
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        {logoUrl && (
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img
-                              src={logoUrl}
-                              alt="Seller Brand Logo"
-                              className="h-full w-full object-contain"
-                            />
-                          </div>
-                        )}
-                        <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-3 text-[13px] font-medium text-[#0F172A] transition-colors hover:border-[#0F172A] hover:bg-slate-50">
-                          <FontAwesomeIcon
-                            icon={faCloudArrowUp}
-                            className="h-3.5 w-3.5 shrink-0 text-[#334155]"
-                          />
-                          <span className="truncate">
-                            {uploadingLogo
-                              ? "Uploading..."
-                              : logoUrl
-                                ? "Logo Uploaded ✓ (Replace)"
-                                : "Upload square brand logo"}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            onChange={handleLogoFileChange}
-                            className="hidden"
-                          />
-                        </label>
-                        {logoUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setLogoUrl("")}
-                            className="h-10 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#334155] hover:bg-slate-50 hover:text-[#0F172A]"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    </div>
+                  <div className="mt-4 space-y-4">
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-[#1E293B]">
+                        <label className="text-xs font-medium text-[#3F3F46]">
                           Bio
                         </label>
                         <span className="font-mono-tabular text-[11px] text-[#475569]">
                           {bio.length}/500
                         </span>
                       </div>
-                      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                         <FontAwesomeIcon
                           icon={faLeaf}
                           className="mt-1 h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2669,14 +3135,14 @@ export function DashboardClient({
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-semibold text-[#1E293B]">
+                        <label className="text-xs font-medium text-[#3F3F46]">
                           Shipping / Dispatch Note
                         </label>
                         <span className="font-mono-tabular text-[11px] text-[#475569]">
                           {goals.length}/300
                         </span>
                       </div>
-                      <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                         <FontAwesomeIcon
                           icon={faTruckFast}
                           className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2694,20 +3160,43 @@ export function DashboardClient({
 
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#1E293B]">
+                        <span className="text-xs font-medium text-[#3F3F46]">
                           Store / Stall Location
                         </span>
                         <button
                           type="button"
                           disabled={locatingShop}
-                          onClick={() => {
-                            if (typeof navigator === "undefined" || !navigator.geolocation) {
-                              setBannerMsg({
+                          onClick={async () => {
+                            setLocationNotice(null);
+                            if (typeof window !== "undefined" && !window.isSecureContext) {
+                              setLocationNotice({
                                 tone: "err",
-                                text: "Location is not supported by this browser.",
-                                scope: "settings",
+                                text: "Location requires HTTPS or localhost. Please paste your address or Maps link.",
                               });
                               return;
+                            }
+                            if (typeof navigator === "undefined" || !navigator.geolocation) {
+                              setLocationNotice({
+                                tone: "err",
+                                text: "Location is not supported by this browser.",
+                              });
+                              return;
+                            }
+                            if (navigator.permissions?.query) {
+                              try {
+                                const perm = await navigator.permissions.query({
+                                  name: "geolocation",
+                                });
+                                if (perm.state === "denied") {
+                                  setLocationNotice({
+                                    tone: "err",
+                                    text: "Location is blocked in your browser. Allow Location in site settings (lock icon) or paste your Maps link.",
+                                  });
+                                  return;
+                                }
+                              } catch {
+                                // Ignore permissions API errors and proceed to getCurrentPosition
+                              }
                             }
                             setLocatingShop(true);
                             navigator.geolocation.getCurrentPosition(
@@ -2732,40 +3221,60 @@ export function DashboardClient({
                                   }
                                 } finally {
                                   setLocatingShop(false);
+                                  setLocationNotice({
+                                    tone: "ok",
+                                    text: "Location detected and Maps link added.",
+                                  });
                                 }
                               },
-                              () => {
+                              (err) => {
                                 setLocatingShop(false);
-                                setBannerMsg({
+                                const msg =
+                                  err.code === err.PERMISSION_DENIED
+                                    ? "Location permission denied. Allow Location in browser site settings or paste your address manually."
+                                    : err.code === err.TIMEOUT
+                                      ? "Location request timed out. Try again or paste your address manually."
+                                      : "Location unavailable on this device. Paste your address or Maps link manually.";
+                                setLocationNotice({
                                   tone: "err",
-                                  text: "Location permission denied. You can paste your address or Maps link manually.",
-                                  scope: "settings",
+                                  text: msg,
                                 });
                               },
                               { enableHighAccuracy: true, timeout: 10000 }
                             );
                           }}
-                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-[#0F172A] transition-colors hover:bg-slate-50 disabled:opacity-50"
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-[#111111] transition-colors hover:bg-slate-50 disabled:opacity-50"
                         >
                           <FontAwesomeIcon
                             icon={faLocationDot}
-                            className="h-3 w-3 text-[#0F172A]"
+                            className="h-3 w-3 text-[#52525B]"
                           />
                           {locatingShop ? "Locating..." : "Use My Location"}
                         </button>
                       </div>
+                      {locationNotice && (
+                        <p
+                          className={`text-[11px] ${
+                            locationNotice.tone === "ok"
+                              ? "text-emerald-700"
+                              : "text-red-600"
+                          }`}
+                        >
+                          {locationNotice.text}
+                        </p>
+                      )}
 
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div className="min-w-0">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-semibold text-[#1E293B]">
+                            <label className="text-xs font-medium text-[#3F3F46]">
                               Shop / Stall Address
                             </label>
                             <span className="font-mono-tabular text-[11px] text-[#475569]">
                               {shopLocation.length}/220
                             </span>
                           </div>
-                          <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                          <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                             <FontAwesomeIcon
                               icon={faLocationDot}
                               className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2783,7 +3292,7 @@ export function DashboardClient({
 
                         <div className="min-w-0">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-semibold text-[#1E293B]">
+                            <label className="text-xs font-medium text-[#3F3F46]">
                               Google Maps Link
                             </label>
                             {shopMapUrl.trim() && (
@@ -2827,7 +3336,7 @@ export function DashboardClient({
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="min-w-0">
                         <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <label className="text-xs font-semibold text-[#1E293B]">
+                          <label className="text-xs font-medium text-[#3F3F46]">
                             Instagram URL / Handle
                           </label>
                           {instagram.trim() && !isValidInstagramInput(instagram) && (
@@ -2836,7 +3345,7 @@ export function DashboardClient({
                             </span>
                           )}
                         </div>
-                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                           <FontAwesomeIcon
                             icon={faInstagram}
                             className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2854,7 +3363,7 @@ export function DashboardClient({
 
                       <div className="min-w-0">
                         <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <label className="text-xs font-semibold text-[#1E293B]">
+                          <label className="text-xs font-medium text-[#3F3F46]">
                             Website / Portfolio
                           </label>
                           {website.trim() && !isValidHttpUrl(website) && (
@@ -2863,7 +3372,7 @@ export function DashboardClient({
                             </span>
                           )}
                         </div>
-                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-slate-400 focus-within:ring-2 focus-within:ring-slate-900/5">
                           <FontAwesomeIcon
                             icon={faGlobe}
                             className="h-3.5 w-3.5 shrink-0 text-[#475569]"
@@ -2882,58 +3391,6 @@ export function DashboardClient({
                   </div>
                 )}
               </div>
-
-                {/* Default Delivery Type Toggle */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-[#1E293B]">
-                      Default Delivery Type
-                    </label>
-                    <span className="text-[11px] text-[#475569]">
-                      Pre-selected for new products
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200/80 bg-[#F1F5F9] p-1">
-                    {[
-                      {
-                        value: "PHYSICAL" as const,
-                        label: "Deliverable",
-                      },
-                      {
-                        value: "PICKUP" as const,
-                        label: "Store Pickup",
-                      },
-                      {
-                        value: "BOTH" as const,
-                        label: "Both",
-                      },
-                    ].map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        onClick={() => {
-                          setDefaultDeliveryType(opt.value);
-                          if (!editingProductId) {
-                            setProdType(
-                              opt.value === "PICKUP"
-                                ? "PICKUP"
-                                : opt.value === "BOTH"
-                                  ? "BOTH"
-                                  : "PHYSICAL"
-                            );
-                          }
-                        }}
-                        className={`h-9 rounded-lg px-2 text-xs font-medium transition-all ${
-                          defaultDeliveryType === opt.value
-                            ? "bg-white font-semibold text-[#0F172A] shadow-xs ring-1 ring-slate-200/80"
-                            : "text-[#334155] hover:bg-white/60 hover:text-[#0F172A]"
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </>
               )}
 
@@ -2974,31 +3431,52 @@ export function DashboardClient({
 
               {bannerMsg?.scope === "settings" && (
                 <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
                     bannerMsg.tone === "ok"
                       ? "border-emerald-200 bg-emerald-50 text-emerald-900"
                       : "border-red-200 bg-red-50 text-red-900"
                   }`}
                 >
-                  {bannerMsg.text}
+                  <span className="flex min-w-0 items-center gap-2 font-medium">
+                    {bannerMsg.tone === "ok" && (
+                      <FontAwesomeIcon
+                        icon={faCircleCheck}
+                        className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                      />
+                    )}
+                    <span className="truncate">{bannerMsg.text}</span>
+                  </span>
+                  {bannerMsg.tone === "ok" && profile?.slug && (
+                    <Link
+                      href={`/gloombook/${profile.slug}`}
+                      target="_blank"
+                      className="inline-flex shrink-0 items-center gap-1 font-medium text-emerald-800 underline underline-offset-2 hover:text-emerald-950"
+                    >
+                      View store
+                      <FontAwesomeIcon
+                        icon={faArrowUpRightFromSquare}
+                        className="h-2.5 w-2.5"
+                      />
+                    </Link>
+                  )}
                 </div>
               )}
 
               {onboardingMode ? (
-                <div className="flex w-full flex-col gap-3 sm:flex-row sm:gap-2.5">
+                <div className="flex w-full items-center gap-2.5">
                   <button
                     type="button"
                     onClick={() => setOnboardingStep(onboardingStep === 3 ? 2 : 1)}
-                    className="flex h-12 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 sm:h-11 sm:w-auto sm:text-xs sm:font-medium"
+                    className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#111111] transition-colors hover:bg-slate-50"
                   >
                     <FontAwesomeIcon icon={faArrowLeft} className="h-3 w-3" />
-                    {onboardingStep === 3 ? "Back to Studio Setup" : "Back to Profile"}
+                    <span>Back</span>
                   </button>
                   {onboardingStep === 2 ? (
                     <button
                       type="button"
                       onClick={handleAdvanceFromStudioSetup}
-                      className="flex h-12 w-full flex-none items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(15,23,42,0.5)] transition-all hover:bg-[#1E293B] active:scale-[0.99] sm:h-11 sm:flex-1 sm:font-medium"
+                      className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99]"
                     >
                       Continue to Payments →
                     </button>
@@ -3006,7 +3484,7 @@ export function DashboardClient({
                     <button
                       type="submit"
                       disabled={savingProfile || uploadingQr || uploadingLogo}
-                      className="flex h-12 w-full flex-none items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(15,23,42,0.5)] transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50 sm:h-11 sm:flex-1 sm:font-medium"
+                      className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99] disabled:opacity-50"
                     >
                       {savingProfile ? (
                         <FontAwesomeIcon icon={faCircleNotch} className="h-4 w-4 animate-spin" />
@@ -3021,12 +3499,21 @@ export function DashboardClient({
                 <button
                   type="submit"
                   disabled={savingProfile || uploadingQr || uploadingLogo}
-                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white shadow-xs transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
+                  className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium text-white transition-all active:scale-[0.99] disabled:opacity-50 ${
+                    justSavedSettings
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-[#111111] hover:bg-black"
+                  }`}
                 >
                   {savingProfile ? (
                     <FontAwesomeIcon
                       icon={faCircleNotch}
                       className="h-4 w-4 animate-spin"
+                    />
+                  ) : justSavedSettings ? (
+                    <FontAwesomeIcon
+                      icon={faCheck}
+                      className="h-4 w-4"
                     />
                   ) : (
                     <FontAwesomeIcon
@@ -3034,7 +3521,11 @@ export function DashboardClient({
                       className="h-4 w-4"
                     />
                   )}
-                  Save Storefront Settings
+                  {savingProfile
+                    ? "Saving..."
+                    : justSavedSettings
+                      ? "Saved"
+                      : "Save Storefront Settings"}
                 </button>
               )}
             </form>
@@ -3517,7 +4008,7 @@ export function DashboardClient({
                     setOnboardingMode(false);
                     setActiveTab("products");
                   }}
-                  className="flex h-10 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 text-sm font-medium text-white shadow-xs transition-all hover:bg-[#1E293B]"
+                  className="flex h-10 items-center justify-center gap-2 rounded-xl bg-[#111111] px-4 text-sm font-medium text-white shadow-xs transition-all hover:bg-black"
                 >
                   <FontAwesomeIcon icon={faPlus} className="h-3.5 w-3.5" />
                   Add First Product
@@ -3537,6 +4028,14 @@ export function DashboardClient({
           </div>
         )}
       </div>
+      <LogoCropModal
+        file={pendingLogoFile}
+        uploading={uploadingLogo}
+        onCancel={() => {
+          if (!uploadingLogo) setPendingLogoFile(null);
+        }}
+        onApply={handleUploadCroppedLogo}
+      />
     </div>
   );
 }

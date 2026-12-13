@@ -39,6 +39,7 @@ import { AskQuestionModal } from "@/components/storefront/AskQuestionModal";
 import { BuyerOrdersDrawer } from "@/components/storefront/BuyerOrdersDrawer";
 import { PushSubscribeButton } from "@/components/storefront/PushSubscribeButton";
 import { ReportStoreModal } from "@/components/storefront/ReportStoreModal";
+import { StorefrontHero } from "@/components/storefront/StorefrontHero";
 import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import {
@@ -108,6 +109,7 @@ export function StorefrontClient({
   } | null>(null);
   const [buyerMenuOpen, setBuyerMenuOpen] = useState(false);
   const [signingInBuyer, setSigningInBuyer] = useState(false);
+  const [visibleCatalogCount, setVisibleCatalogCount] = useState(24);
 
   useEffect(() => {
     if (!isFirebaseClientConfigured()) return;
@@ -241,16 +243,43 @@ export function StorefrontClient({
       )}
 
       <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
-        {/* Ultra-Minimal Single-Line Store Header (Products Immediately Above the Fold) */}
-        <header className={`mb-5 flex items-center justify-between gap-3 border-b pb-3.5 ${templateStyles.header}`}>
-          <div className="flex min-w-0 items-center gap-2.5">
+        {/* Theme-Aware Store Header + Hero Section */}
+        <header
+          className={`mb-5 flex items-center justify-between gap-3 ${
+            selectedTemplate.id === "WARM_EDITORIAL"
+              ? "sm:grid sm:grid-cols-3"
+              : ""
+          } ${templateStyles.header}`}
+        >
+          {selectedTemplate.id === "WARM_EDITORIAL" && (
+            <div className="hidden items-center gap-3 text-xs font-medium text-[#70655A] sm:flex">
+              <a href="#catalog" className="hover:text-[#241E18]">
+                Collection
+              </a>
+              <button
+                type="button"
+                onClick={() => setShowOrdersDrawer(true)}
+                className="hover:text-[#241E18]"
+              >
+                Orders
+              </button>
+            </div>
+          )}
+
+          <div
+            className={`flex min-w-0 items-center gap-2.5 ${
+              selectedTemplate.id === "WARM_EDITORIAL"
+                ? "sm:justify-center"
+                : ""
+            }`}
+          >
             {seller.logoUrl ? (
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200/90 bg-white p-0.5 sm:h-9 sm:w-9">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full border border-slate-200/90 bg-white sm:h-9 sm:w-9">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={seller.logoUrl}
                   alt={`${seller.businessName} logo`}
-                  className="h-full w-full object-contain"
+                  className="h-full w-full object-cover"
                 />
               </div>
             ) : (
@@ -263,7 +292,11 @@ export function StorefrontClient({
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div
+            className={`flex shrink-0 items-center gap-1.5 sm:gap-2 ${
+              selectedTemplate.id === "WARM_EDITORIAL" ? "sm:justify-end" : ""
+            }`}
+          >
             <button
               type="button"
               onClick={() => setShowShareQr(true)}
@@ -373,10 +406,16 @@ export function StorefrontClient({
           </div>
         </header>
 
+        <StorefrontHero
+          themeId={selectedTemplate.id}
+          seller={seller}
+          products={products}
+        />
+
         {/* =====================================================================
             SECTION 1: PRODUCTS
             ===================================================================== */}
-        <section className={`border-b py-6 sm:py-9 ${templateStyles.section}`}>
+        <section id="catalog" className={`border-b py-6 sm:py-9 ${templateStyles.section}`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
             <h2 className={`text-xl font-bold sm:text-2xl ${templateStyles.sectionTitle}`}>
               Products
@@ -388,9 +427,9 @@ export function StorefrontClient({
             )}
           </div>
 
-          {products.length >= 2 && (
+            {products.length >= 2 && (
             <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex w-full gap-1 overflow-x-auto rounded-xl bg-[#F5F5F7] p-1 sm:inline-flex sm:w-auto">
+              <div className={`flex w-full gap-1 overflow-x-auto sm:inline-flex sm:w-auto ${templateStyles.filterTrack}`}>
                 {(
                   [
                     { id: "ALL", label: "All" },
@@ -405,8 +444,8 @@ export function StorefrontClient({
                     onClick={() => setCatalogFilter(tab.id)}
                     className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
                       catalogFilter === tab.id
-                        ? "bg-white text-[#0F172A] shadow-2xs"
-                        : "text-[#475569] hover:text-[#0F172A]"
+                        ? templateStyles.filterActive
+                        : templateStyles.filterIdle
                     }`}
                   >
                     {tab.label}
@@ -484,8 +523,9 @@ export function StorefrontClient({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 lg:gap-5">
-              {visibleProducts.map((product) => {
+            <>
+              <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 lg:grid-cols-4 lg:gap-5">
+                {visibleProducts.slice(0, visibleCatalogCount).map((product) => {
                 const isAvailable =
                   product.inStock &&
                   (product.stockCount === null || product.stockCount > 0);
@@ -625,9 +665,16 @@ export function StorefrontClient({
                         </div>
                       )}
 
-                      <p className={`font-mono-tabular mt-auto pt-0.5 text-sm font-bold sm:text-base ${templateStyles.ink}`}>
-                        {formatInr(product.priceInr)}
-                      </p>
+                      <div className="mt-auto flex items-center justify-between gap-2 pt-1">
+                        <p className={`font-mono-tabular text-sm font-bold sm:text-base ${templateStyles.ink}`}>
+                          {formatInr(product.priceInr)}
+                        </p>
+                        <span
+                          className={`inline-flex h-7 items-center px-2.5 text-[11px] font-medium transition-colors ${templateStyles.actionButton}`}
+                        >
+                          {isAvailable ? "View" : "Sold out"}
+                        </span>
+                      </div>
 
                       <p className={`truncate text-[11px] ${templateStyles.muted}`}>
                         {deliveryLabel} ·{" "}
@@ -635,13 +682,25 @@ export function StorefrontClient({
                           ? product.stockCount === 1
                             ? "1 left"
                             : "In stock"
-                          : "Sold out"}
+                          : "Out of stock"}
                       </p>
                     </div>
                   </Link>
                 );
               })}
-            </div>
+              </div>
+              {visibleProducts.length > visibleCatalogCount && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCatalogCount((c) => c + 24)}
+                    className="h-9 rounded-full border border-slate-200 bg-white px-5 text-xs font-medium text-[#111111] transition hover:bg-slate-50"
+                  >
+                    Show more ({visibleProducts.length - visibleCatalogCount} more)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
 

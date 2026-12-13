@@ -278,3 +278,83 @@ export async function uploadImageToR2(params: {
     compressedBytes: compressed.size,
   };
 }
+
+export async function uploadVideoToR2(params: {
+  file: File;
+  sellerId?: string;
+}): Promise<{
+  objectKey: string;
+  publicUrl?: string;
+  sizeBytes: number;
+}> {
+  const { file, sellerId } = params;
+  const allowedMimes = UPLOAD_LIMITS.ALLOWED_VIDEO_MIMES as readonly string[];
+  if (!allowedMimes.includes(file.type)) {
+    throw new Error("Unsupported video format. Upload MP4, WebM, or MOV.");
+  }
+  if (file.size <= 0 || file.size > UPLOAD_LIMITS.MAX_VIDEO_UPLOAD_BYTES) {
+    throw new Error(
+      `Video is ${formatByteSize(file.size)} (max 25 MB). Please choose a smaller video.`
+    );
+  }
+
+  const presignRes = await fetch("/api/storage/presign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      scope: "seller_product_video",
+      sellerId,
+      contentType: file.type,
+      sizeBytes: file.size,
+    }),
+  });
+
+  const presignJson = await presignRes.json();
+  if (!presignRes.ok || !presignJson.ok) {
+    throw new Error(
+      presignJson?.error?.message || "Could not prepare video upload."
+    );
+  }
+
+  const { uploadUrl, objectKey, publicUrl } = presignJson.data as {
+    uploadUrl: string;
+    objectKey: string;
+    publicUrl?: string;
+  };
+
+  let directPutOk = false;
+  try {
+    const putRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+    directPutOk = putRes.ok;
+  } catch {
+    directPutOk = false;
+  }
+
+  if (directPutOk) {
+    return { objectKey, publicUrl, sizeBytes: file.size };
+  }
+
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("scope", "seller_product_video");
+  if (sellerId) formData.append("sellerId", sellerId);
+
+  const fallbackRes = await fetch("/api/storage/upload", {
+    method: "POST",
+    body: formData,
+  });
+  const fallbackJson = await fallbackRes.json();
+  if (!fallbackRes.ok || !fallbackJson.ok) {
+    throw new Error(
+      fallbackJson?.error?.message ||
+        "Video upload to Cloudflare R2 failed. Please try again."
+    );
+  }
+
+  const uploaded = fallbackJson.data as { objectKey: string; publicUrl?: string };
+  return { ...uploaded, sizeBytes: file.size };
+}

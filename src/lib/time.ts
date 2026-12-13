@@ -92,6 +92,36 @@ export function formatInr(amountInr: number): string {
   }).format(amountInr);
 }
 
+function trimCompactUnit(num: number): string {
+  return num.toFixed(2).replace(/\.?0+$/, "");
+}
+
+/**
+ * Formats INR amounts compactly using Indian Lakhs (`L`) and Crores (`Cr`) once `>= ₹1,00,000`,
+ * keeping amounts under 1 Lakh exact (`₹45,200`) so KPI cards never wrap or overflow on mobile.
+ */
+export function formatCompactInr(amountInr: number): string {
+  const abs = Math.abs(amountInr);
+  const sign = amountInr < 0 ? "-" : "";
+  if (abs >= 1_00_00_000) {
+    return `${sign}₹${trimCompactUnit(abs / 1_00_00_000)}Cr`;
+  }
+  if (abs >= 1_00_000) {
+    return `${sign}₹${trimCompactUnit(abs / 1_00_000)}L`;
+  }
+  return formatInr(amountInr);
+}
+
+export function formatCompactCount(count: number): string {
+  if (count >= 1_00_000) {
+    return `${trimCompactUnit(count / 1_00_000)}L`;
+  }
+  if (count >= 1_000) {
+    return `${trimCompactUnit(count / 1_000)}K`;
+  }
+  return String(count);
+}
+
 /**
  * Computes human-readable seller presence + average confirmation speed for buyer confidence.
  */

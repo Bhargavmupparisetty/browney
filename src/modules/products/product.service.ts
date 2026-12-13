@@ -78,6 +78,7 @@ export async function createProduct(
     priceInr: input.priceInr,
     imageUrl: gallery[0]!,
     imageUrls: gallery,
+    ...(input.videoUrl ? { videoUrl: input.videoUrl } : {}),
     productType: input.productType,
     ...(cleanVariants ? { variants: cleanVariants } : {}),
     inStock: effectiveInStock,
@@ -162,6 +163,7 @@ export async function updateProduct(
             imageUrls: nextGallery,
           }
         : {}),
+      ...(input.videoUrl !== undefined ? { videoUrl: input.videoUrl } : {}),
       ...(input.productType !== undefined ? { productType: input.productType } : {}),
       ...(input.variants !== undefined
         ? {

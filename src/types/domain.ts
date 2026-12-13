@@ -38,6 +38,7 @@ export interface SellerProfile {
   socialLinks: SocialLinks;
   upiId: string;
   upiQrUrl: string;
+  upiPayeeName?: string;
   logoUrl?: string;
   contactEmail?: string;
   contactPhone?: string;
@@ -137,6 +138,8 @@ export interface UserProfile {
   primaryEmail: string;
   photoURL?: string;
   ownerPhone?: string;
+  telegramVerifiedPhone?: string | null;
+  telegramVerifiedPhones?: string[];
   /** Merged verified email addresses owned by this user account */
   mergedEmails: VerifiedEmailEntry[];
   createdAt: string;
@@ -210,6 +213,7 @@ export interface SellerSecrets {
   emailOtpAttempts?: number;
   verifiedTelegramPhone?: string | null;
   verifiedTelegramPhoneAt?: string | null;
+  verifiedTelegramPhones?: string[];
   updatedAt: string;
 }
 
@@ -231,6 +235,7 @@ export interface Product {
   priceInr: number;
   imageUrl: string;
   imageUrls?: string[];
+  videoUrl?: string;
   productType: ProductType;
   variants?: string[];
   inStock: boolean;
@@ -299,6 +304,7 @@ export interface Order {
   trackingNumber?: string | null;
   trackingUrl?: string | null;
   shippedAt?: string | null;
+  undoCount?: number;
   createdAt: string;
   confirmedAt: string | null;
   rejectedAt: string | null;
@@ -450,6 +456,7 @@ export const sellerProfileInputSchema = z.object({
     .optional()
     .or(z.literal(""))
     .default(""),
+  upiPayeeName: z.string().trim().max(120).optional().default(""),
   logoUrl: assetUrlSchema("Invalid brand logo URL")
     .optional()
     .or(z.literal("")),
@@ -509,6 +516,10 @@ export const productInputSchema = z.object({
     .min(1, "Upload at least 1 product photo")
     .max(3, "Maximum 3 photos allowed per product")
     .optional(),
+  videoUrl: assetUrlSchema("Invalid product video URL")
+    .optional()
+    .or(z.literal(""))
+    .default(""),
   productType: z.enum(["PHYSICAL", "PICKUP", "BOTH", "DIGITAL"]).default("PHYSICAL"),
   variants: z
     .array(z.string().trim().min(1).max(40))

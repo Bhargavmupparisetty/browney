@@ -38,7 +38,7 @@ export function BuyerQnaTab({
             className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
-              <span>
+              <span className="min-w-0 break-words">
                 Product:{" "}
                 <strong className="text-[#0F172A]">{item.productTitle}</strong>{" "}
                 · Buyer: {item.buyerEmail}
@@ -54,14 +54,14 @@ export function BuyerQnaTab({
               </span>
             </div>
 
-            <p className="font-display-brief text-lg font-bold text-[#0F172A]">
+            <p className="font-display-brief break-words text-lg font-bold text-[#0F172A]">
               Q: {item.question}
             </p>
 
             {item.answeredAt && editingQnaId !== item.id ? (
               <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#FAFAFC] px-4 py-3 sm:flex-row sm:items-center">
                 <div className="min-w-0 space-y-1">
-                  <p className="text-sm text-[#0F172A]">
+                  <p className="break-words text-sm text-[#0F172A]">
                     <strong className="font-semibold">A:</strong> {item.answer}
                   </p>
                   <p className="text-[11px] text-[#64748B]">

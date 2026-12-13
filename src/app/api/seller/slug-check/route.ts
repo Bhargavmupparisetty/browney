@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { SAFEGUARD_LIMITS } from "@/config/constants";
+import { enforceRateLimit } from "@/lib/cache/ratelimit";
 import { toErrorResponse } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { requireSellerSession } from "@/lib/firebase/session";
@@ -9,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     const session = await requireSellerSession();
+    await enforceRateLimit(request, SAFEGUARD_LIMITS.SLUG_CHECK, session.uid);
     const { searchParams } = new URL(request.url);
     const rawSlug = searchParams.get("slug") || "";
 

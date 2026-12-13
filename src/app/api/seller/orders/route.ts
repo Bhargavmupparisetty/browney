@@ -15,7 +15,7 @@ import {
 
 const patchOrderSchema = z.object({
   orderId: z.string().uuid(),
-  nextStatus: z.enum(["CONFIRMED", "SHIPPED", "REJECTED"]),
+  nextStatus: z.enum(["PENDING", "CONFIRMED", "SHIPPED", "REJECTED"]),
   trackingNumber: z.string().trim().max(80).nullable().optional(),
   trackingUrl: z
     .string()

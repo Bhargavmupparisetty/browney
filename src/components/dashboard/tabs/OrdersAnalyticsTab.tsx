@@ -1,14 +1,32 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowUpRightFromSquare,
+  faChevronDown,
   faCircleCheck,
+  faCircleNotch,
   faCircleXmark,
   faDownload,
+  faFileLines,
   faMagnifyingGlass,
+  faRotateLeft,
+  faTable,
+  faUsers,
 } from "@fortawesome/free-solid-svg-icons";
-import { formatInr, formatIstDateTime } from "@/lib/time";
+import {
+  exportSellerReport,
+  type ReportFormat,
+  type ReportScope,
+  type ReportSellerMeta,
+} from "@/lib/export/seller-reports";
+import {
+  formatCompactCount,
+  formatCompactInr,
+  formatInr,
+  formatIstDateTime,
+} from "@/lib/time";
 import type { Order, SellerAnalyticsSummary } from "@/types/domain";
 
 export type OrderWithSignedUrl = Order & { signedScreenshotUrl: string | null };
@@ -22,6 +40,7 @@ export type OrderStatusFilter =
 export interface OrdersAnalyticsTabProps {
   orders: OrderWithSignedUrl[];
   analytics: SellerAnalyticsSummary;
+  sellerMeta: ReportSellerMeta;
   orderFilter: OrderStatusFilter;
   setOrderFilter: (next: OrderStatusFilter) => void;
   orderMonthFilter: string;
@@ -37,7 +56,7 @@ export interface OrdersAnalyticsTabProps {
   setTrackingUrlDraft: (val: string) => void;
   handleVerifyOrder: (
     orderId: string,
-    nextStatus: "CONFIRMED" | "SHIPPED" | "REJECTED",
+    nextStatus: "PENDING" | "CONFIRMED" | "SHIPPED" | "REJECTED",
     tracking?: { trackingNumber?: string; trackingUrl?: string }
   ) => Promise<void>;
 }
@@ -57,9 +76,34 @@ const formatIstMonthLabel = (monthKey: string) => {
   });
 };
 
+function formatOrderAddress(addr: {
+  line1: string;
+  city: string;
+  state: string;
+  pincode: string;
+}): string {
+  const line = addr.line1.trim();
+  const city = addr.city.trim();
+  const state = addr.state.trim();
+  const pin = addr.pincode.trim();
+  if (pin && line.includes(pin)) {
+    return line;
+  }
+  return [line, city, state && pin ? `${state} - ${pin}` : state || pin]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function formatCompactTimeOnly(iso: string): string {
+  const full = formatIstDateTime(iso);
+  const commaIdx = full.indexOf(",");
+  return commaIdx >= 0 ? full.slice(commaIdx + 1).trim() : full;
+}
+
 export function OrdersAnalyticsTab({
   orders,
   analytics,
+  sellerMeta,
   orderFilter,
   setOrderFilter,
   orderMonthFilter,
@@ -75,10 +119,56 @@ export function OrdersAnalyticsTab({
   setTrackingUrlDraft,
   handleVerifyOrder,
 }: OrdersAnalyticsTabProps) {
+  const [confirmAction, setConfirmAction] = useState<{
+    orderId: string;
+    nextStatus: "CONFIRMED" | "REJECTED" | "PENDING";
+  } | null>(null);
   const todayIstKey = toIstDateKey(new Date().toISOString());
   const yesterdayIstKey = toIstDateKey(
     new Date(Date.now() - 86400000).toISOString()
   );
+  const [rangeFrom, setRangeFrom] = useState(() => `${todayIstKey.slice(0, 7)}-01`);
+  const [rangeTo, setRangeTo] = useState(() => todayIstKey);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportingReport, setExportingReport] = useState(false);
+  const [visibleOrderCount, setVisibleOrderCount] = useState(25);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setVisibleOrderCount(25);
+  }, [orderFilter, orderMonthFilter, rangeFrom, rangeTo, orderSearch]);
+
+  async function runReportExport(scope: ReportScope, format: ReportFormat) {
+    setExportMenuOpen(false);
+    setExportingReport(true);
+    try {
+      await exportSellerReport({
+        scope,
+        format,
+        orders: filteredOrders,
+        seller: sellerMeta,
+        periodLabel: exportPeriodLabel,
+        periodSlug: exportPeriodSlug,
+        statusLabel: exportStatusLabel,
+      });
+    } finally {
+      setExportingReport(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(e.target as Node)
+      ) {
+        setExportMenuOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [exportMenuOpen]);
 
   const formatIstDayHeader = (dateKey: string) => {
     const [y, m, d] = dateKey.split("-").map(Number);
@@ -99,7 +189,11 @@ export function OrdersAnalyticsTab({
   const normalizedQuery = orderSearch.trim().toLowerCase();
   const filteredOrders = orders.filter((o) => {
     if (orderFilter !== "ALL" && o.status !== orderFilter) return false;
-    if (
+    if (orderMonthFilter === "RANGE") {
+      const dateKey = toIstDateKey(o.createdAt);
+      if (rangeFrom && dateKey < rangeFrom) return false;
+      if (rangeTo && dateKey > rangeTo) return false;
+    } else if (
       orderMonthFilter !== "ALL" &&
       toIstMonthKey(o.createdAt) !== orderMonthFilter
     ) {
@@ -114,8 +208,28 @@ export function OrdersAnalyticsTab({
     );
   });
 
+  const exportPeriodLabel =
+    orderMonthFilter === "ALL"
+      ? "All Time"
+      : orderMonthFilter === "RANGE"
+        ? `${rangeFrom || "Start"} to ${rangeTo || "Today"}`
+        : formatIstMonthLabel(orderMonthFilter);
+  const exportPeriodSlug =
+    orderMonthFilter === "ALL"
+      ? "all-time"
+      : orderMonthFilter === "RANGE"
+        ? `${rangeFrom || "start"}-to-${rangeTo || todayIstKey}`
+        : orderMonthFilter;
+  const exportStatusLabel =
+    orderFilter === "ALL"
+      ? "All"
+      : orderFilter.charAt(0) + orderFilter.slice(1).toLowerCase();
+
+  const visibleOrders = filteredOrders.slice(0, visibleOrderCount);
+  const hasMoreOrders = filteredOrders.length > visibleOrderCount;
+
   const groupedOrdersByDate = Array.from(
-    filteredOrders.reduce((map, order) => {
+    visibleOrders.reduce((map, order) => {
       const key = toIstDateKey(order.createdAt);
       const list = map.get(key) || [];
       list.push(order);
@@ -136,11 +250,14 @@ export function OrdersAnalyticsTab({
           <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
             Today · IST
           </p>
-          <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-            {formatInr(analytics.todayRevenueInr)}
+          <p
+            title={formatInr(analytics.todayRevenueInr)}
+            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
+          >
+            {formatCompactInr(analytics.todayRevenueInr)}
           </p>
-          <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-            {analytics.todayConfirmedCount} verified{" "}
+          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+            {formatCompactCount(analytics.todayConfirmedCount)} verified{" "}
             {analytics.todayConfirmedCount === 1 ? "order" : "orders"}
           </p>
         </div>
@@ -152,7 +269,7 @@ export function OrdersAnalyticsTab({
             </p>
             {analytics.momGrowthPercent !== null && (
               <span
-                className={`font-mono-tabular text-[10px] font-semibold sm:text-[11px] ${
+                className={`font-mono-tabular shrink-0 text-[10px] font-semibold sm:text-[11px] ${
                   analytics.momGrowthPercent >= 0
                     ? "text-emerald-700"
                     : "text-red-700"
@@ -163,11 +280,14 @@ export function OrdersAnalyticsTab({
               </span>
             )}
           </div>
-          <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-            {formatInr(analytics.monthRevenueInr)}
+          <p
+            title={formatInr(analytics.monthRevenueInr)}
+            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
+          >
+            {formatCompactInr(analytics.monthRevenueInr)}
           </p>
-          <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-            {analytics.monthConfirmedCount} confirmed
+          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+            {formatCompactCount(analytics.monthConfirmedCount)} confirmed
           </p>
         </div>
 
@@ -179,16 +299,17 @@ export function OrdersAnalyticsTab({
             Pending Check
           </p>
           <p
-            className={`font-mono-tabular mt-1 text-xl font-bold tracking-tight sm:mt-1.5 sm:text-2xl ${
+            title={formatInr(analytics.pendingPipelineInr)}
+            className={`font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight sm:mt-1.5 sm:text-2xl ${
               analytics.pendingOrdersCount > 0
                 ? "text-amber-700"
                 : "text-[#0F172A]"
             }`}
           >
-            {formatInr(analytics.pendingPipelineInr)}
+            {formatCompactInr(analytics.pendingPipelineInr)}
           </p>
-          <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-            {analytics.pendingOrdersCount} awaiting UTR
+          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+            {formatCompactCount(analytics.pendingOrdersCount)} awaiting UTR
           </p>
         </div>
 
@@ -196,12 +317,15 @@ export function OrdersAnalyticsTab({
           <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
             Lifetime
           </p>
-          <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-            {formatInr(analytics.lifetimeRevenueInr)}
+          <p
+            title={formatInr(analytics.lifetimeRevenueInr)}
+            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
+          >
+            {formatCompactInr(analytics.lifetimeRevenueInr)}
           </p>
-          <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-            Avg {formatInr(analytics.averageOrderValueInr)} ·{" "}
-            {analytics.lifetimeConfirmedCount} total
+          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+            Avg {formatCompactInr(analytics.averageOrderValueInr)} ·{" "}
+            {formatCompactCount(analytics.lifetimeConfirmedCount)} total
           </p>
         </div>
       </div>
@@ -341,12 +465,13 @@ export function OrdersAnalyticsTab({
 
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5">
           <select
-            aria-label="Filter orders by month"
+            aria-label="Filter orders by month or date range"
             value={orderMonthFilter}
             onChange={(e) => setOrderMonthFilter(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
+            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#111111] focus:border-slate-400 focus:outline-none"
           >
             <option value="ALL">All Months</option>
+            <option value="RANGE">Custom Date Range</option>
             {(availableOrderMonths.length > 0
               ? availableOrderMonths
               : [todayIstKey.slice(0, 7)]
@@ -356,6 +481,28 @@ export function OrdersAnalyticsTab({
               </option>
             ))}
           </select>
+
+          {orderMonthFilter === "RANGE" && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                type="date"
+                aria-label="From date"
+                value={rangeFrom}
+                max={rangeTo || undefined}
+                onChange={(e) => setRangeFrom(e.target.value)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none"
+              />
+              <span className="text-xs text-[#52525B]">to</span>
+              <input
+                type="date"
+                aria-label="To date"
+                value={rangeTo}
+                min={rangeFrom || undefined}
+                onChange={(e) => setRangeTo(e.target.value)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none"
+              />
+            </div>
+          )}
 
           <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 sm:max-w-xs">
             <FontAwesomeIcon
@@ -371,13 +518,114 @@ export function OrdersAnalyticsTab({
             />
           </div>
 
-          <a
-            href="/api/seller/orders?format=csv"
-            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50"
-          >
-            <FontAwesomeIcon icon={faDownload} className="h-3.5 w-3.5" />
-            <span>Export CSV</span>
-          </a>
+          <div ref={exportMenuRef} className="relative shrink-0">
+            <button
+              type="button"
+              disabled={exportingReport}
+              onClick={() => setExportMenuOpen((prev) => !prev)}
+              className="inline-flex h-9 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-[#111111] shadow-2xs transition-colors hover:bg-slate-50 disabled:opacity-60"
+            >
+              {exportingReport ? (
+                <FontAwesomeIcon
+                  icon={faCircleNotch}
+                  className="h-3.5 w-3.5 animate-spin"
+                />
+              ) : (
+                <FontAwesomeIcon icon={faDownload} className="h-3.5 w-3.5" />
+              )}
+              <span>{exportingReport ? "Exporting..." : "Export"}</span>
+              <FontAwesomeIcon
+                icon={faChevronDown}
+                className="h-2.5 w-2.5 text-[#52525B]"
+              />
+            </button>
+
+            {exportMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30 bg-black/25 sm:hidden"
+                  onClick={() => setExportMenuOpen(false)}
+                />
+                <div className="fixed inset-x-3 bottom-3 z-40 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xl sm:absolute sm:inset-auto sm:right-0 sm:top-full sm:z-30 sm:mt-2 sm:w-80 sm:shadow-lg">
+                <div className="border-b border-slate-100 px-2.5 pb-2">
+                  <p className="text-[11px] font-medium text-[#111111]">
+                    {exportPeriodLabel}
+                    {exportStatusLabel !== "All" ? ` · ${exportStatusLabel}` : ""}
+                  </p>
+                  <p className="text-[10px] text-[#52525B]">
+                    {filteredOrders.length}{" "}
+                    {filteredOrders.length === 1 ? "order" : "orders"} in current
+                    selection
+                  </p>
+                </div>
+
+                <div className="mt-1.5 space-y-1">
+                  {(
+                    [
+                      {
+                        scope: "full" as const,
+                        icon: faFileLines,
+                        title: "Full Business Report",
+                        desc: "Summary, products, orders & customers",
+                      },
+                      {
+                        scope: "orders" as const,
+                        icon: faTable,
+                        title: "Orders Data",
+                        desc: "Amounts, UTR, shipping address & tracking",
+                      },
+                      {
+                        scope: "customers" as const,
+                        icon: faUsers,
+                        title: "Customers Data",
+                        desc: "Unique buyers, phone, email & total spend",
+                      },
+                    ] as const
+                  ).map((item) => (
+                    <div
+                      key={item.scope}
+                      className="flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 hover:bg-slate-50"
+                    >
+                      <div className="flex min-w-0 items-start gap-2">
+                        <FontAwesomeIcon
+                          icon={item.icon}
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#52525B]"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-[#111111]">
+                            {item.title}
+                          </p>
+                          <p className="truncate text-[10px] text-[#52525B]">
+                            {item.desc}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {(
+                          [
+                            { fmt: "pdf" as const, label: "PDF" },
+                            { fmt: "excel" as const, label: "Excel" },
+                            { fmt: "csv" as const, label: "CSV" },
+                          ] as const
+                        ).map((btn) => (
+                          <button
+                            key={btn.fmt}
+                            type="button"
+                            onClick={() => runReportExport(item.scope, btn.fmt)}
+                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-[#111111] transition hover:border-[#111111] hover:bg-[#111111] hover:text-white"
+                          >
+                            {btn.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -386,9 +634,7 @@ export function OrdersAnalyticsTab({
           <span>
             Showing <strong className="text-[#0F172A]">{filteredOrders.length}</strong>{" "}
             {filteredOrders.length === 1 ? "order" : "orders"} in{" "}
-            <strong className="text-[#0F172A]">
-              {formatIstMonthLabel(orderMonthFilter)}
-            </strong>
+            <strong className="text-[#0F172A]">{exportPeriodLabel}</strong>
           </span>
           <span className="font-mono-tabular font-semibold text-[#0F172A]">
             Confirmed: {formatInr(filteredConfirmedTotal)}
@@ -421,19 +667,30 @@ export function OrdersAnalyticsTab({
                   {dayOrders.map((order) => (
                     <div
                       key={order.id}
-                      className="flex flex-col justify-between gap-4 p-5 transition-colors hover:bg-[#FAFAFC] lg:flex-row lg:items-center"
+                      className="flex flex-col justify-between gap-4 p-4 transition-colors hover:bg-[#FAFAFC] sm:p-5 lg:flex-row lg:items-center"
                     >
-                      <div className="min-w-0 space-y-1 text-sm">
+                      <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-tabular text-xs font-medium text-[#64748B]">
-                            #{order.id.slice(0, 8).toUpperCase()}
+                          <span className="text-sm font-semibold text-[#111111]">
+                            {order.quantity && order.quantity > 1
+                              ? `${order.quantity}× `
+                              : ""}
+                            {order.productTitle}
+                          </span>
+                          {order.selectedVariant && (
+                            <span className="rounded-md bg-[#F4F4F5] px-1.5 py-0.5 text-[11px] font-medium text-[#52525B]">
+                              {order.selectedVariant}
+                            </span>
+                          )}
+                          <span className="tabular-nums text-sm font-semibold text-[#111111]">
+                            {formatInr(order.amountInr)}
                           </span>
                           <span
-                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                               order.status === "CONFIRMED"
                                 ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20"
                                 : order.status === "SHIPPED"
-                                  ? "bg-slate-900 text-white"
+                                  ? "bg-[#111111] text-white"
                                   : order.status === "PENDING"
                                     ? "bg-amber-50 text-amber-800 ring-1 ring-amber-600/20"
                                     : "bg-red-50 text-red-700 ring-1 ring-red-600/20"
@@ -441,48 +698,37 @@ export function OrdersAnalyticsTab({
                           >
                             {order.status}
                           </span>
-                          <span className="font-semibold text-[#0F172A]">
-                            {order.quantity && order.quantity > 1
-                              ? `${order.quantity}× `
-                              : ""}
-                            {order.productTitle}
-                            {order.selectedVariant ? (
-                              <span className="ml-1.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[11px] font-medium text-[#52525B]">
-                                {order.selectedVariant}
-                              </span>
-                            ) : null}
-                          </span>
-                          <span className="font-mono-tabular font-bold text-[#0F172A]">
-                            {formatInr(order.amountInr)}
+                          <span className="tabular-nums text-[11px] text-[#71717A]">
+                            #{order.id.slice(0, 8).toUpperCase()}
                           </span>
                         </div>
 
-                        <p className="break-words text-xs text-[#475569]">
-                          UTR:{" "}
-                          <code className="font-mono-tabular font-semibold text-[#0F172A]">
-                            {order.utrNumber}
-                          </code>{" "}
-                          · Buyer: <strong>{order.buyerName}</strong> (
-                          {order.buyerPhone}, {order.buyerEmail})
-                        </p>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#52525B]">
+                          <span className="tabular-nums font-medium text-[#111111]">
+                            UTR {order.utrNumber}
+                          </span>
+                          <span className="text-slate-300">·</span>
+                          <span className="font-medium text-[#111111]">
+                            {order.buyerName}
+                          </span>
+                          <span className="tabular-nums">{order.buyerPhone}</span>
+                          <span className="truncate text-[#71717A]">
+                            {order.buyerEmail}
+                          </span>
+                        </div>
 
                         {order.shippingAddress && (
-                          <p className="break-words text-xs text-[#475569]">
-                            Deliver to: {order.shippingAddress.line1},{" "}
-                            {order.shippingAddress.city},{" "}
-                            {order.shippingAddress.state} -{" "}
-                            <span className="font-mono-tabular font-medium text-[#0F172A]">
-                              {order.shippingAddress.pincode}
-                            </span>
+                          <p className="break-words text-xs text-[#52525B]">
+                            {formatOrderAddress(order.shippingAddress)}
                           </p>
                         )}
 
-                        <p className="font-mono-tabular text-[11px] text-[#64748B]">
-                          Submitted: {formatIstDateTime(order.createdAt)} IST
+                        <p className="tabular-nums text-[11px] text-[#71717A]">
+                          Placed {formatIstDateTime(order.createdAt)} IST
                           {order.confirmedAt &&
-                            ` · Confirmed: ${formatIstDateTime(order.confirmedAt)} IST`}
+                            ` · Confirmed ${formatCompactTimeOnly(order.confirmedAt)}`}
                           {order.shippedAt &&
-                            ` · Shipped: ${formatIstDateTime(order.shippedAt)} IST`}
+                            ` · Shipped ${formatCompactTimeOnly(order.shippedAt)}`}
                         </p>
 
                         {order.status === "SHIPPED" &&
@@ -570,36 +816,75 @@ export function OrdersAnalyticsTab({
                         )}
 
                         {order.status === "PENDING" && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={processingOrderId === order.id}
-                              onClick={() =>
-                                handleVerifyOrder(order.id, "CONFIRMED")
-                              }
-                              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E1B5E] px-3.5 text-xs font-medium text-white transition-all hover:bg-[#161448] disabled:opacity-50"
-                            >
-                              <FontAwesomeIcon
-                                icon={faCircleCheck}
-                                className="h-3.5 w-3.5 text-emerald-400"
-                              />
-                              Confirm Payment
-                            </button>
-                            <button
-                              type="button"
-                              disabled={processingOrderId === order.id}
-                              onClick={() =>
-                                handleVerifyOrder(order.id, "REJECTED")
-                              }
-                              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-800 transition-colors hover:bg-red-100 disabled:opacity-50"
-                            >
-                              <FontAwesomeIcon
-                                icon={faCircleXmark}
-                                className="h-3.5 w-3.5"
-                              />
-                              Not Received
-                            </button>
-                          </>
+                          confirmAction?.orderId === order.id ? (
+                            <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-[#FAFAFC] px-2.5 py-1">
+                              <span className="text-[11px] font-medium text-[#111111]">
+                                {confirmAction.nextStatus === "CONFIRMED"
+                                  ? `Confirm ${formatInr(order.amountInr)}?`
+                                  : "Reject order?"}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={processingOrderId === order.id}
+                                onClick={async () => {
+                                  const next = confirmAction.nextStatus;
+                                  setConfirmAction(null);
+                                  await handleVerifyOrder(order.id, next);
+                                }}
+                                className={`h-7 rounded-md px-2.5 text-[11px] font-medium text-white transition disabled:opacity-50 ${
+                                  confirmAction.nextStatus === "CONFIRMED"
+                                    ? "bg-[#111111] hover:bg-black"
+                                    : "bg-red-600 hover:bg-red-700"
+                                }`}
+                              >
+                                Yes
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmAction(null)}
+                                className="h-7 rounded-md px-2 text-[11px] font-medium text-[#52525B] hover:text-[#111111]"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                disabled={processingOrderId === order.id}
+                                onClick={() =>
+                                  setConfirmAction({
+                                    orderId: order.id,
+                                    nextStatus: "CONFIRMED",
+                                  })
+                                }
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E1B5E] px-3.5 text-xs font-medium text-white transition-all hover:bg-[#161448] disabled:opacity-50"
+                              >
+                                <FontAwesomeIcon
+                                  icon={faCircleCheck}
+                                  className="h-3.5 w-3.5 text-emerald-400"
+                                />
+                                Confirm Payment
+                              </button>
+                              <button
+                                type="button"
+                                disabled={processingOrderId === order.id}
+                                onClick={() =>
+                                  setConfirmAction({
+                                    orderId: order.id,
+                                    nextStatus: "REJECTED",
+                                  })
+                                }
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-800 transition-colors hover:bg-red-100 disabled:opacity-50"
+                              >
+                                <FontAwesomeIcon
+                                  icon={faCircleXmark}
+                                  className="h-3.5 w-3.5"
+                                />
+                                Not Received
+                              </button>
+                            </>
+                          )
                         )}
 
                         {order.status === "CONFIRMED" &&
@@ -609,6 +894,7 @@ export function OrdersAnalyticsTab({
                               type="button"
                               disabled={processingOrderId === order.id}
                               onClick={() => {
+                                setConfirmAction(null);
                                 setShippingOrderId(order.id);
                                 setTrackingNumberDraft(order.trackingNumber || "");
                                 setTrackingUrlDraft(order.trackingUrl || "");
@@ -618,6 +904,57 @@ export function OrdersAnalyticsTab({
                               Mark Shipped
                             </button>
                           )}
+
+                        {(order.status === "CONFIRMED" ||
+                          order.status === "REJECTED") &&
+                          (order.undoCount ?? 0) < 2 &&
+                          shippingOrderId !== order.id && (
+                            confirmAction?.orderId === order.id &&
+                            confirmAction.nextStatus === "PENDING" ? (
+                              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-[#FAFAFC] px-2.5 py-1">
+                                <span className="text-[11px] font-medium text-[#111111]">
+                                  Re-open?
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={processingOrderId === order.id}
+                                  onClick={async () => {
+                                    setConfirmAction(null);
+                                    await handleVerifyOrder(order.id, "PENDING");
+                                  }}
+                                  className="h-7 rounded-md bg-[#111111] px-2.5 text-[11px] font-medium text-white hover:bg-black disabled:opacity-50"
+                                >
+                                  Undo
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmAction(null)}
+                                  className="h-7 rounded-md px-2 text-[11px] font-medium text-[#52525B] hover:text-[#111111]"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={processingOrderId === order.id}
+                                onClick={() =>
+                                  setConfirmAction({
+                                    orderId: order.id,
+                                    nextStatus: "PENDING",
+                                  })
+                                }
+                                title="Mistake? Revert order back to Pending"
+                                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#52525B] transition-colors hover:bg-slate-50 hover:text-[#111111] disabled:opacity-50"
+                              >
+                                <FontAwesomeIcon
+                                  icon={faRotateLeft}
+                                  className="h-3 w-3"
+                                />
+                                Undo
+                              </button>
+                            )
+                          )}
                       </div>
                     </div>
                   ))}
@@ -625,6 +962,17 @@ export function OrdersAnalyticsTab({
               </section>
             );
           })}
+          {hasMoreOrders && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => setVisibleOrderCount((c) => c + 25)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#111111] transition hover:bg-slate-50"
+              >
+                Show 25 more ({filteredOrders.length - visibleOrderCount} remaining)
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

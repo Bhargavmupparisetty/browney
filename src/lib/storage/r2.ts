@@ -92,6 +92,82 @@ export function detectImageMimeFromMagicBytes(
   return null;
 }
 
+function videoExtensionForMime(contentType: string): string {
+  switch (contentType) {
+    case "video/mp4":
+      return "mp4";
+    case "video/webm":
+      return "webm";
+    case "video/quicktime":
+      return "mov";
+    default:
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Unsupported video format. Please upload MP4, WebM, or MOV.",
+        422
+      );
+  }
+}
+
+export function detectVideoMimeFromMagicBytes(
+  bytes: Uint8Array
+): "video/mp4" | "video/webm" | "video/quicktime" | null {
+  if (bytes.length < 12) return null;
+
+  // WebM: 1A 45 DF A3
+  if (
+    bytes[0] === 0x1a &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0xdf &&
+    bytes[3] === 0xa3
+  ) {
+    return "video/webm";
+  }
+
+  // ISO BMFF (MP4 / MOV): "ftyp" at offset 4..7
+  if (
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    // "qt  " brand indicates QuickTime MOV
+    if (
+      bytes[8] === 0x71 &&
+      bytes[9] === 0x74 &&
+      bytes[10] === 0x20 &&
+      bytes[11] === 0x20
+    ) {
+      return "video/quicktime";
+    }
+    return "video/mp4";
+  }
+
+  return null;
+}
+
+export function validateVideoMimeAndSize(contentType: string, sizeBytes: number) {
+  if (
+    !UPLOAD_LIMITS.ALLOWED_VIDEO_MIMES.includes(
+      contentType as (typeof UPLOAD_LIMITS.ALLOWED_VIDEO_MIMES)[number]
+    )
+  ) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Unsupported video format. Please upload MP4, WebM, or MOV.",
+      422
+    );
+  }
+
+  if (sizeBytes <= 0 || sizeBytes > UPLOAD_LIMITS.MAX_VIDEO_UPLOAD_BYTES) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Video exceeds the 25 MB maximum upload size limit.",
+      422
+    );
+  }
+}
+
 export function validateImageMimeAndSize(contentType: string, sizeBytes: number) {
   const allowed = UPLOAD_LIMITS.ALLOWED_IMAGE_MIMES as readonly string[];
   if (!allowed.includes(contentType)) {
@@ -150,6 +226,64 @@ export async function createPublicAssetUploadUrl(params: {
 
   return {
     uploadUrl,
+    objectKey,
+    publicUrl: resolvePublicAssetUrl(objectKey),
+  };
+}
+
+export async function createPublicVideoUploadUrl(params: {
+  sellerId: string;
+  contentType: string;
+  sizeBytes: number;
+}): Promise<{
+  uploadUrl: string;
+  objectKey: string;
+  publicUrl: string;
+}> {
+  validateVideoMimeAndSize(params.contentType, params.sizeBytes);
+  const ext = videoExtensionForMime(params.contentType);
+  const objectKey = `public/${params.sellerId}/products/${Date.now()}-${randomUUID()}.${ext}`;
+
+  const client = getR2Client();
+  const command = new PutObjectCommand({
+    Bucket: env.r2.publicBucket,
+    Key: objectKey,
+    ContentType: params.contentType,
+    CacheControl: "public, max-age=31536000, immutable",
+  });
+
+  const uploadUrl = await getSignedUrl(client, command, {
+    expiresIn: CACHE_TTLS.R2_UPLOAD_URL_TTL_SECONDS,
+  });
+
+  return {
+    uploadUrl,
+    objectKey,
+    publicUrl: resolvePublicAssetUrl(objectKey),
+  };
+}
+
+export async function uploadPublicVideoBuffer(params: {
+  sellerId: string;
+  contentType: string;
+  bytes: Uint8Array;
+}): Promise<{ objectKey: string; publicUrl: string }> {
+  validateVideoMimeAndSize(params.contentType, params.bytes.byteLength);
+  const ext = videoExtensionForMime(params.contentType);
+  const objectKey = `public/${params.sellerId}/products/${Date.now()}-${randomUUID()}.${ext}`;
+
+  const client = getR2Client();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: env.r2.publicBucket,
+      Key: objectKey,
+      Body: params.bytes,
+      ContentType: params.contentType,
+      CacheControl: "public, max-age=31536000, immutable",
+    })
+  );
+
+  return {
     objectKey,
     publicUrl: resolvePublicAssetUrl(objectKey),
   };

@@ -24,6 +24,8 @@
     "clsx": "^2.1.1",
     "firebase": "^11.3.1",
     "firebase-admin": "^13.1.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "jsqr": "^1.4.0",
     "lucide-react": "^0.475.0",
     "next": "^15.2.4",
@@ -32,7 +34,9 @@
     "react-dom": "^19.0.0",
     "resend": "^4.1.2",
     "tailwind-merge": "^3.0.1",
+    "tesseract.js": "^7.0.0",
     "web-push": "^4.0.0",
+    "write-excel-file": "^4.1.13",
     "zod": "^3.24.2"
   },
   "devDependencies": {

@@ -4,12 +4,7 @@ import {
   faQrcode,
   faStore,
 } from "@fortawesome/free-solid-svg-icons";
-import {
-  faInstagram,
-  faRedditAlien,
-  faTelegram,
-  faXTwitter,
-} from "@fortawesome/free-brands-svg-icons";
+import { faInstagram, faTelegram } from "@fortawesome/free-brands-svg-icons";
 import { AppDemoVideoPlayer } from "@/components/ui/AppDemoVideoPlayer";
 import {
   GoogleColorLogo,
@@ -57,21 +52,21 @@ export default async function HomePage() {
         </div>
       </nav>
 
-      <div className="relative z-10 mx-auto max-w-5xl px-6 pt-10 sm:px-8 sm:pt-14">
+      <div className="relative z-10 mx-auto max-w-5xl px-5 pt-6 sm:px-8 sm:pt-14">
 
         {/* Hero Section */}
-        <header className="pb-4 text-center sm:pb-6">
-          <h1 className="font-display-brief mx-auto max-w-3xl text-4xl font-bold text-[#0F172A] sm:text-6xl">
+        <header className="pb-3 text-center sm:pb-6">
+          <h1 className="font-display-brief mx-auto max-w-3xl text-3xl font-bold text-[#0F172A] sm:text-6xl">
             Gloombook Seller Studio
           </h1>
-          <p className="mx-auto mt-5 max-w-2xl text-base leading-relaxed text-[#475569] sm:text-lg">
+          <p className="mx-auto mt-3.5 max-w-2xl text-sm leading-relaxed text-[#475569] sm:mt-5 sm:text-lg">
             A focused workspace for independent sellers. Buyers pay your UPI directly
             while Telegram handles order alerts, payment confirmation, stock, and
             monthly income reports.
           </p>
 
           {/* Single primary CTA */}
-          <div className="mt-7 flex justify-center">
+          <div className="mt-5 flex justify-center sm:mt-7">
             <Link
               href="/login"
               className="group inline-flex h-10 items-center justify-center gap-2.5 rounded-lg border border-slate-300/90 bg-white px-6 text-sm font-medium text-[#0F172A] shadow-[0_5px_18px_-10px_rgba(15,23,42,0.4)] transition-all hover:border-slate-400 hover:bg-slate-50 hover:shadow-sm active:scale-[0.99]"
@@ -97,13 +92,13 @@ export default async function HomePage() {
         {/* Feature cards: compact headline-only promises. */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <article className="group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-[20px] bg-[#062B2A] p-4 shadow-[0_16px_36px_-24px_rgba(15,23,42,0.38)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_42px_-22px_rgba(15,23,42,0.45)] sm:p-5">
-            <div className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105" style={{ backgroundImage: "url('https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=900&q=85')" }} />
+            <div className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105" style={{ backgroundImage: "url('/images/home-upi-card.svg')" }} />
             <div className="absolute inset-0 bg-gradient-to-t from-[#041A1B]/90 via-[#041A1B]/25 to-[#041A1B]/10" />
             <div className="relative flex items-start justify-between"><FontAwesomeIcon icon={faQrcode} className="h-5 w-5 text-white" /><span className="font-mono-tabular text-[10px] font-medium tracking-[0.2em] text-white/65">01 / PAYMENTS</span></div>
             <h2 className="font-display-brief relative max-w-[15rem] text-2xl font-semibold leading-tight tracking-tight text-white">Direct UPI, straight to you.</h2>
           </article>
           <article className="group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-[20px] bg-[#102A43] p-4 shadow-[0_16px_36px_-24px_rgba(15,23,42,0.38)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_42px_-22px_rgba(15,23,42,0.45)] sm:p-5">
-            <div className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105" style={{ backgroundImage: "url('https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=900&q=85')" }} />
+            <div className="absolute inset-0 bg-cover bg-center transition-transform duration-700 group-hover:scale-105" style={{ backgroundImage: "url('/images/home-telegram-card.svg')" }} />
             <div className="absolute inset-0 bg-gradient-to-t from-[#071D32]/90 via-[#071D32]/25 to-[#071D32]/10" />
             <div className="relative flex items-start justify-between"><FontAwesomeIcon icon={faTelegram} className="h-5 w-5 text-white" /><span className="font-mono-tabular text-[10px] font-medium tracking-[0.2em] text-white/65">02 / OPERATIONS</span></div>
             <h2 className="font-display-brief relative max-w-[15rem] text-2xl font-semibold leading-tight tracking-tight text-white">Your studio, managed in Telegram.</h2>
@@ -146,11 +141,24 @@ export default async function HomePage() {
           <div className="flex flex-wrap items-center gap-4">
             <span>Gloombook · Direct UPI Commerce</span>
             <span className="hidden h-4 w-px bg-white/20 sm:block" aria-hidden="true" />
-            <div className="flex items-center gap-2" aria-label="Social links">
-              <a href="https://www.instagram.com/" target="_blank" rel="noreferrer" aria-label="Instagram" className="footer-social-link"><FontAwesomeIcon icon={faInstagram} /></a>
-              <a href="https://www.reddit.com/" target="_blank" rel="noreferrer" aria-label="Reddit" className="footer-social-link"><FontAwesomeIcon icon={faRedditAlien} /></a>
-              <a href="https://x.com/" target="_blank" rel="noreferrer" aria-label="X" className="footer-social-link"><FontAwesomeIcon icon={faXTwitter} /></a>
-              <a href="https://telegram.org/" target="_blank" rel="noreferrer" aria-label="Telegram" className="footer-social-link"><FontAwesomeIcon icon={faTelegram} /></a>
+            <div className="flex items-center gap-2" aria-label="Contact links">
+              <a
+                href="https://www.instagram.com/"
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Instagram"
+                className="footer-social-link"
+              >
+                <FontAwesomeIcon icon={faInstagram} />
+              </a>
+              <a
+                href="tg://resolve?domain=gloombook_orders_bot"
+                aria-label="Gloombook Telegram Bot"
+                title="Gloombook Seller Studio Bot"
+                className="footer-social-link"
+              >
+                <FontAwesomeIcon icon={faTelegram} />
+              </a>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-5">

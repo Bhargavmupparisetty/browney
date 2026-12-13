@@ -4,7 +4,6 @@ import { AppError } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
 import {
   sendOrderConfirmedReviewEmail,
-  sendOrderLoggedEmail,
   sendOrderRejectedEmail,
   sendOrderShippedEmail,
 } from "@/lib/notifications/email";
@@ -465,17 +464,6 @@ export async function createOrder(rawInput: unknown): Promise<{
     }
   }
 
-  // 3. Email immediate receipt link to buyer
-  await sendOrderLoggedEmail({
-    to: txResult.order.buyerEmail,
-    buyerName: txResult.order.buyerName,
-    businessName: txResult.seller.businessName,
-    productTitle: txResult.order.productTitle,
-    amountInr: txResult.order.amountInr,
-    utrNumber: txResult.order.utrNumber,
-    orderToken: txResult.order.orderToken,
-  });
-
   return {
     order: txResult.order,
     sellerSlug: txResult.seller.slug,
@@ -493,7 +481,7 @@ export async function createOrder(rawInput: unknown): Promise<{
 export async function transitionOrderStatus(params: {
   sellerId: string;
   orderId: string;
-  nextStatus: "CONFIRMED" | "SHIPPED" | "REJECTED";
+  nextStatus: "PENDING" | "CONFIRMED" | "SHIPPED" | "REJECTED";
   verifiedVia: "TELEGRAM" | "DASHBOARD";
   trackingNumber?: string | null;
   trackingUrl?: string | null;
@@ -556,6 +544,104 @@ export async function transitionOrderStatus(params: {
         seller,
         alreadyProcessed: false,
         restoredStock: false,
+      };
+    }
+
+    if (params.nextStatus === "PENDING") {
+      if (order.status === "PENDING") {
+        return {
+          order,
+          seller,
+          alreadyProcessed: true,
+          restoredStock: false,
+        };
+      }
+      if (order.status === "SHIPPED") {
+        throw new AppError(
+          "INVALID_STATE_TRANSITION",
+          "Shipped orders cannot be reverted to pending.",
+          409
+        );
+      }
+      if ((order.undoCount ?? 0) >= 2) {
+        throw new AppError(
+          "INVALID_STATE_TRANSITION",
+          "Maximum 2 undos allowed per order.",
+          409
+        );
+      }
+
+      const productRef = sellerRef.collection("products").doc(order.productId);
+      const utrLockRef = sellerRef.collection("utr_locks").doc(order.utrNumber);
+      const [productSnap, utrLockSnap] = await Promise.all([
+        tx.get(productRef),
+        order.status === "REJECTED" ? tx.get(utrLockRef) : Promise.resolve(null),
+      ]);
+
+      let stockChanged = false;
+      if (order.status === "REJECTED") {
+        if (utrLockSnap && utrLockSnap.exists) {
+          throw new AppError(
+            "DUPLICATE_UTR",
+            "This UTR was already used in a newer order and cannot be reopened.",
+            409
+          );
+        }
+        if (productSnap.exists) {
+          const product = productSnap.data() as Product;
+          const neededQty = Math.max(1, order.quantity ?? 1);
+          if (product.stockCount !== null) {
+            if (product.stockCount < neededQty) {
+              throw new AppError(
+                "OUT_OF_STOCK",
+                "Not enough stock remaining to reopen this rejected order.",
+                409
+              );
+            }
+            const nextStock = product.stockCount - neededQty;
+            tx.update(productRef, {
+              stockCount: nextStock,
+              inStock: nextStock > 0,
+              updatedAt: nowIso,
+            });
+            stockChanged = true;
+          }
+        }
+        tx.set(utrLockRef, {
+          utrNumber: order.utrNumber,
+          orderId: order.id,
+          sellerId: params.sellerId,
+          amountInr: order.amountInr,
+          createdAt: nowIso,
+        });
+      }
+
+      const nextCount =
+        order.status === "CONFIRMED"
+          ? Math.max(0, (seller.confirmedCountForAvg || 1) - 1)
+          : seller.confirmedCountForAvg || 0;
+
+      const updatedOrder: Order = {
+        ...order,
+        status: "PENDING",
+        verifiedVia: null,
+        confirmedAt: null,
+        rejectedAt: null,
+        undoCount: (order.undoCount ?? 0) + 1,
+      };
+
+      tx.set(orderRef, updatedOrder);
+      tx.update(sellerRef, {
+        lastActiveAt: nowIso,
+        confirmedCountForAvg: nextCount,
+        updatedAt: nowIso,
+      });
+
+      return {
+        order: updatedOrder,
+        seller,
+        alreadyProcessed: false,
+        restoredStock: stockChanged,
       };
     }
 
@@ -669,11 +755,38 @@ export async function transitionOrderStatus(params: {
 
   if (targets.length > 0) {
     const statusStamp =
-      params.nextStatus === "CONFIRMED"
-        ? `\n\n✅ <b>CONFIRMED</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
-        : params.nextStatus === "SHIPPED"
-          ? `\n\n📦 <b>SHIPPED</b>${result.order.trackingNumber ? ` · Tracking: <code>${escapeTelegramHtml(result.order.trackingNumber)}</code>` : ""} (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
-          : `\n\n❌ <b>REJECTED — Payment Not Received</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`;
+      params.nextStatus === "PENDING"
+        ? ""
+        : params.nextStatus === "CONFIRMED"
+          ? `\n\n✅ <b>CONFIRMED</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
+          : params.nextStatus === "SHIPPED"
+            ? `\n\n📦 <b>SHIPPED</b>${result.order.trackingNumber ? ` · Tracking: <code>${escapeTelegramHtml(result.order.trackingNumber)}</code>` : ""} (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`
+            : `\n\n❌ <b>REJECTED — Payment Not Received</b> (${escapeTelegramHtml(formatIstDateTime(nowIso))} IST)`;
+
+    const inlineKeyboard =
+      params.nextStatus === "PENDING"
+        ? [
+            [
+              {
+                text: `✅ Confirm ${formatInr(result.order.amountInr)}`,
+                callback_data: `confirm:${result.order.id}`,
+              },
+              {
+                text: "❌ Not Received",
+                callback_data: `reject:${result.order.id}`,
+              },
+            ],
+          ]
+        : params.nextStatus === "SHIPPED" || (result.order.undoCount ?? 0) >= 2
+          ? []
+          : [
+              [
+                {
+                  text: "↩️ Undo (Wrong tap?)",
+                  callback_data: `undo:${result.order.id}`,
+                },
+              ],
+            ];
 
     const nextCaption = `${buildOrderTelegramCaption(result.order)}${statusStamp}`;
     await Promise.all(
@@ -682,7 +795,7 @@ export async function transitionOrderStatus(params: {
           chatId: ref.chatId,
           messageId: ref.messageId,
           captionHtml: nextCaption,
-          inlineKeyboard: [],
+          inlineKeyboard,
         })
       )
     );
@@ -741,7 +854,7 @@ export async function listSellerOrders(
     .doc(sellerId)
     .collection("orders")
     .orderBy("createdAt", "desc")
-    .limit(150);
+    .limit(500);
 
   if (statusFilter) {
     queryRef = db

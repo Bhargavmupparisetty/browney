@@ -42,8 +42,8 @@ export const SAFEGUARD_LIMITS = {
   CHECKOUT_INTENT: { limit: 3, windowSeconds: 60, prefix: "rl:intent" },
   /** Step 2 Final Order Creation: max 5 calls / 10 mins per IP */
   ORDER_CREATE: { limit: 5, windowSeconds: 600, prefix: "rl:order" },
-  /** Presigned R2 Upload URL generation: max 10 calls / 60s per IP */
-  STORAGE_PRESIGN: { limit: 10, windowSeconds: 60, prefix: "rl:presign" },
+  /** Presigned R2 Upload URL generation: max 15 calls / 60s per IP */
+  STORAGE_PRESIGN: { limit: 15, windowSeconds: 60, prefix: "rl:presign" },
   /** Buyer Ask-a-Question: max 3 questions / 10 mins per IP */
   QNA_CREATE: { limit: 3, windowSeconds: 600, prefix: "rl:qna" },
   /** Verified Review Submission: max 5 attempts / 15 mins per IP */
@@ -62,6 +62,8 @@ export const SAFEGUARD_LIMITS = {
   REPORT_CREATE: { limit: 5, windowSeconds: 3600, prefix: "rl:report" },
   /** Storefront Unique Visit Beacon: max 25 pings / 60s per IP */
   VISIT_TRACK: { limit: 25, windowSeconds: 60, prefix: "rl:visit" },
+  /** Storefront Slug Availability Check: max 30 checks / 60s per seller UID */
+  SLUG_CHECK: { limit: 30, windowSeconds: 60, prefix: "rl:slug" },
 } as const;
 
 export const MAX_TELEGRAM_CHATS_PER_SELLER = 5;
@@ -80,8 +82,8 @@ export const CACHE_TTLS = {
   SELLER_REVIEWS_SECONDS: 3600,
   /** Home page Top 10 Most Visited Studios leaderboard cache (seconds — 15 minutes) */
   TOP_STUDIOS_LEADERBOARD_SECONDS: 900,
-  /** Redis operation hard circuit-breaker timeout (milliseconds) */
-  REDIS_TIMEOUT_MS: 450,
+  /** Redis operation hard circuit-breaker timeout (milliseconds; allows cold TLS handshakes) */
+  REDIS_TIMEOUT_MS: 1500,
   /** Browser device cache TTL for storefront catalog snapshot (milliseconds) */
   DEVICE_CATALOG_TTL_MS: 5 * 60 * 1000,
   /** Browser device checkout Step 1 draft retention (milliseconds — 2 hours) */
@@ -98,6 +100,9 @@ export const UPLOAD_LIMITS = {
   /** Hard server presign ceiling (5 MB fallback if older browser cannot WebP-compress) */
   MAX_UPLOAD_BYTES: 5 * 1024 * 1024,
   ALLOWED_IMAGE_MIMES: ["image/webp", "image/jpeg", "image/png"] as const,
+  /** Hard product video upload ceiling (25 MB) */
+  MAX_VIDEO_UPLOAD_BYTES: 25 * 1024 * 1024,
+  ALLOWED_VIDEO_MIMES: ["video/mp4", "video/webm", "video/quicktime"] as const,
 } as const;
 
 export const SESSION_COOKIE_NAME = "gloombook_session";

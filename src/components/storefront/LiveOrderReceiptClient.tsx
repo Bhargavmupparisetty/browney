@@ -91,15 +91,19 @@ export function LiveOrderReceiptClient({
   }
 
   useEffect(() => {
-    if (receipt.status !== "PENDING") return;
+    if (receipt.status !== "PENDING" && receipt.status !== "CONFIRMED") return;
 
-    const interval = setInterval(async () => {
+    let lastFetchMs = 0;
+    async function refreshReceipt() {
       if (
         typeof document !== "undefined" &&
         document.visibilityState !== "visible"
       ) {
         return;
       }
+      const now = Date.now();
+      if (now - lastFetchMs < 4000) return;
+      lastFetchMs = now;
       try {
         const res = await fetch(`/api/orders/status/${orderToken}`, {
           cache: "no-store",
@@ -110,11 +114,24 @@ export function LiveOrderReceiptClient({
           setLastCheckedAt(new Date());
         }
       } catch {
-        // Silent retry on next interval
+        // Silent retry on next check
       }
-    }, 5000);
+    }
 
-    return () => clearInterval(interval);
+    const interval =
+      receipt.status === "PENDING" ? setInterval(refreshReceipt, 5000) : null;
+
+    function onResume() {
+      void refreshReceipt();
+    }
+
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      if (interval) clearInterval(interval);
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
   }, [orderToken, receipt.status]);
 
   const presence = describeSellerPresence(

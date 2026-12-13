@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -11,14 +11,18 @@ import {
   ChevronRight,
   MapPin,
   MessageSquare,
+  Play,
   Share2,
   Star,
+  Volume2,
+  VolumeX,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
 import { AskQuestionModal } from "@/components/storefront/AskQuestionModal";
 import { CheckoutModal } from "@/components/storefront/CheckoutModal";
+import { getStorefrontTemplate } from "@/config/storefront-templates";
 import { pingStorefrontVisitOnce } from "@/lib/cache/device-cache";
 import { formatInr, formatIstDateTime } from "@/lib/time";
 import type {
@@ -45,9 +49,18 @@ export function ProductDetailClient({
     product.imageUrls && product.imageUrls.length > 0
       ? product.imageUrls.slice(0, 3)
       : [product.imageUrl];
+  const mediaItems = [
+    ...gallery.map((url) => ({ kind: "image" as const, url })),
+    ...(product.videoUrl
+      ? [{ kind: "video" as const, url: product.videoUrl }]
+      : []),
+  ];
 
   const [photoIdx, setPhotoIdx] = useState(0);
   const [swipeStartX, setSwipeStartX] = useState<number | null>(null);
+  const [videoPlaying, setVideoPlaying] = useState(false);
+  const [videoMuted, setVideoMuted] = useState(true);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
@@ -57,6 +70,7 @@ export function ProductDetailClient({
     reviews.length > 0 ? "reviews" : "qna"
   );
   const [expandedQnaIds, setExpandedQnaIds] = useState<Record<string, boolean>>({});
+  const themeStyles = getStorefrontTemplate(seller.template).styles;
 
   const isAvailable =
     product.inStock && (product.stockCount === null || product.stockCount > 0);
@@ -134,16 +148,16 @@ export function ProductDetailClient({
           : "Courier Delivery";
 
   return (
-    <div className="min-h-screen bg-[#FFFFFF] pb-24 text-[#111111] lg:pb-12">
+    <div className={`min-h-screen pb-24 lg:pb-12 ${themeStyles.page}`}>
       {/* Compact Top Bar */}
-      <header className="sticky top-0 z-20 border-b border-[#E4E4E7] bg-white/95 backdrop-blur">
+      <header className={`sticky top-0 z-20 border-b backdrop-blur ${themeStyles.section} bg-white/90`}>
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <Link
             href={`/gloombook/${seller.slug}`}
-            className="inline-flex min-w-0 items-center gap-2 text-xs font-medium text-[#52525B] hover:text-[#111111] sm:text-sm"
+            className={`inline-flex min-w-0 items-center gap-2 text-xs font-medium sm:text-sm ${themeStyles.muted} hover:opacity-80`}
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
-            <span className="truncate">{seller.businessName}</span>
+            <span className={`truncate ${themeStyles.title}`}>{seller.businessName}</span>
           </Link>
 
           <button
@@ -168,21 +182,24 @@ export function ProductDetailClient({
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-10">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
-          {/* Left: Full-Size Zoomable Photo Gallery */}
+          {/* Left: Full-Size Zoomable Photo & Video Gallery */}
           <div className="space-y-3 lg:col-span-7">
             <div
-              className="group relative aspect-[4/5] max-h-[680px] w-full cursor-zoom-in overflow-hidden rounded-2xl border border-[#E4E4E7] bg-[#F4F4F5] sm:aspect-square"
+              className={`group relative aspect-[4/5] max-h-[680px] w-full overflow-hidden rounded-2xl border border-[#E4E4E7] bg-[#F4F4F5] sm:aspect-square ${
+                mediaItems[photoIdx]?.kind === "video" ? "" : "cursor-zoom-in"
+              }`}
               onClick={() => {
+                if (mediaItems[photoIdx]?.kind === "video") return;
                 setZoomed(false);
                 setLightboxOpen(true);
               }}
               onTouchStart={(e) => {
-                if (gallery.length > 1) {
+                if (mediaItems.length > 1) {
                   setSwipeStartX(e.touches[0]?.clientX ?? null);
                 }
               }}
               onTouchEnd={(e) => {
-                if (gallery.length <= 1 || swipeStartX === null) return;
+                if (mediaItems.length <= 1 || swipeStartX === null) return;
                 const endX = e.changedTouches[0]?.clientX ?? swipeStartX;
                 const delta = endX - swipeStartX;
                 setSwipeStartX(null);
@@ -190,32 +207,83 @@ export function ProductDetailClient({
                   e.stopPropagation();
                   setPhotoIdx((i) =>
                     delta < 0
-                      ? (i + 1) % gallery.length
-                      : (i - 1 + gallery.length) % gallery.length
+                      ? (i + 1) % mediaItems.length
+                      : (i - 1 + mediaItems.length) % mediaItems.length
                   );
                 }
               }}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={gallery[photoIdx]!}
-                alt={product.title}
-                className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.02]"
-              />
+              {mediaItems[photoIdx]?.kind === "video" ? (
+                <div
+                  className="relative h-full w-full cursor-pointer bg-black"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const el = videoRef.current;
+                    if (!el) return;
+                    if (el.paused) {
+                      void el.play().catch(() => undefined);
+                    } else {
+                      el.pause();
+                    }
+                  }}
+                >
+                  <video
+                    ref={videoRef}
+                    src={mediaItems[photoIdx]!.url}
+                    autoPlay
+                    loop
+                    muted={videoMuted}
+                    playsInline
+                    disablePictureInPicture
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPlay={() => setVideoPlaying(true)}
+                    onPause={() => setVideoPlaying(false)}
+                    className="h-full w-full bg-black object-contain"
+                  />
+                  {!videoPlaying && (
+                    <span className="pointer-events-none absolute top-1/2 left-1/2 flex h-12 w-12 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs">
+                      <Play className="ml-0.5 h-5 w-5" />
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={videoMuted ? "Unmute video" : "Mute video"}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVideoMuted((m) => !m);
+                    }}
+                    className="absolute right-3 bottom-3 flex h-8 w-8 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs transition hover:bg-black/80"
+                  >
+                    {videoMuted ? (
+                      <VolumeX className="h-3.5 w-3.5" />
+                    ) : (
+                      <Volume2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={mediaItems[photoIdx]?.url || gallery[0]!}
+                    alt={product.title}
+                    className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-[1.02]"
+                  />
+                  <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-medium text-[#111111] shadow-xs absolute right-3 bottom-3">
+                    <ZoomIn className="h-3.5 w-3.5" />
+                    Tap to zoom
+                  </span>
+                </>
+              )}
 
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/95 px-2.5 py-1 text-[11px] font-medium text-[#111111] shadow-xs absolute right-3 bottom-3">
-                <ZoomIn className="h-3.5 w-3.5" />
-                Tap to zoom
-              </span>
-
-              {gallery.length > 1 && (
+              {mediaItems.length > 1 && (
                 <>
                   <button
                     type="button"
-                    aria-label="Previous photo"
+                    aria-label="Previous media"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setPhotoIdx((i) => (i - 1 + gallery.length) % gallery.length);
+                      setPhotoIdx((i) => (i - 1 + mediaItems.length) % mediaItems.length);
                     }}
                     className="absolute top-1/2 left-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#111111] shadow-sm hover:bg-white"
                   >
@@ -223,27 +291,27 @@ export function ProductDetailClient({
                   </button>
                   <button
                     type="button"
-                    aria-label="Next photo"
+                    aria-label="Next media"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setPhotoIdx((i) => (i + 1) % gallery.length);
+                      setPhotoIdx((i) => (i + 1) % mediaItems.length);
                     }}
                     className="absolute top-1/2 right-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-[#111111] shadow-sm hover:bg-white"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
                   <span className="tabular-nums absolute top-3 left-3 rounded-full bg-black/65 px-2.5 py-0.5 text-[11px] font-medium text-white">
-                    {photoIdx + 1} / {gallery.length}
+                    {photoIdx + 1} / {mediaItems.length}
                   </span>
                 </>
               )}
             </div>
 
-            {gallery.length > 1 && (
+            {mediaItems.length > 1 && (
               <div className="flex gap-2.5 overflow-x-auto pb-1">
-                {gallery.map((src, idx) => (
+                {mediaItems.map((item, idx) => (
                   <button
-                    key={`${src}-${idx}`}
+                    key={`${item.url}-${idx}`}
                     type="button"
                     onClick={() => setPhotoIdx(idx)}
                     className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border bg-[#F4F4F5] transition ${
@@ -252,12 +320,19 @@ export function ProductDetailClient({
                         : "border-[#E4E4E7] opacity-75 hover:opacity-100"
                     }`}
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={src}
-                      alt={`${product.title} view ${idx + 1}`}
-                      className="h-full w-full object-cover"
-                    />
+                    {item.kind === "video" ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-[#111111] text-white">
+                        <Play className="h-4 w-4" />
+                        <span className="text-[10px] font-medium">Video</span>
+                      </div>
+                    ) : (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={item.url}
+                        alt={`${product.title} view ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    )}
                   </button>
                 ))}
               </div>

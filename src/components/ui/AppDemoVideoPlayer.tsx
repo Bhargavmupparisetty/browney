@@ -1779,20 +1779,12 @@ export function AppDemoVideoPlayer() {
 
   return (
     <div className="mt-3 select-none sm:-mx-6 lg:-mx-14">
-      <div
-        className="relative overflow-hidden border-y border-slate-200/80 bg-[#F8FAFC]/55 py-3 sm:py-5"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 50% 28%, rgba(255,255,255,0.98) 0%, rgba(248,250,252,0.72) 42%, rgba(241,245,249,0.2) 100%)",
-        }}
-      >
+      <div className="relative overflow-hidden py-3 sm:py-5">
         <div
           ref={wrapRef}
           className="relative w-full overflow-hidden"
           style={{
             height: STAGE_H * scale,
-            background:
-              "radial-gradient(ellipse at 50% 45%, rgba(255,255,255,0.58), transparent 62%)",
           }}
           role="img"
           aria-label={`Gloombook product walkthrough: ${chapter.title}`}

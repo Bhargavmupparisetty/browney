@@ -1,22 +1,10 @@
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
 import { CACHE_TTLS } from "@/config/constants";
-import { capabilities, env } from "@/config/env";
 import { logger } from "@/lib/logger";
-
-let redisClient: Redis | null = null;
+import { getRedis } from "@/lib/redis";
 
 export function getRedisClient(): Redis | null {
-  if (!capabilities.hasUpstash()) {
-    return null;
-  }
-  if (!redisClient) {
-    redisClient = new Redis({
-      url: env.upstash.url,
-      token: env.upstash.token,
-      automaticDeserialization: true,
-    });
-  }
-  return redisClient;
+  return getRedis();
 }
 
 /**

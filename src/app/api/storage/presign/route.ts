@@ -7,11 +7,18 @@ import { requireSellerSession } from "@/lib/firebase/session";
 import {
   createPrivateScreenshotUploadUrl,
   createPublicAssetUploadUrl,
+  createPublicVideoUploadUrl,
 } from "@/lib/storage/r2";
 import { getSellerById } from "@/modules/sellers/seller.service";
 
 const presignSchema = z.object({
-  scope: z.enum(["seller_product", "seller_upi", "seller_logo", "buyer_screenshot"]),
+  scope: z.enum([
+    "seller_product",
+    "seller_product_video",
+    "seller_upi",
+    "seller_logo",
+    "buyer_screenshot",
+  ]),
   sellerId: z.string().trim().optional(),
   contentType: z.string().trim(),
   sizeBytes: z.number().int().positive(),
@@ -21,6 +28,17 @@ export async function POST(request: Request) {
   try {
     await enforceRateLimit(request, SAFEGUARD_LIMITS.STORAGE_PRESIGN);
     const body = presignSchema.parse(await request.json());
+
+    if (body.scope === "seller_product_video") {
+      const session = await requireSellerSession();
+      const presigned = await createPublicVideoUploadUrl({
+        sellerId: session.uid,
+        contentType: body.contentType,
+        sizeBytes: body.sizeBytes,
+      });
+
+      return NextResponse.json({ ok: true, data: presigned });
+    }
 
     if (
       body.scope === "seller_product" ||

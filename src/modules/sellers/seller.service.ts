@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "crypto";
+import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
+import { normalizeStorefrontTemplate } from "@/config/storefront-templates";
 import {
   CACHE_TTLS,
   MAX_TELEGRAM_CHATS_PER_SELLER,
@@ -205,6 +207,7 @@ export async function upsertSellerProfile(
       socialLinks: input.socialLinks,
       upiId: input.upiId,
       upiQrUrl: input.upiQrUrl,
+      ...(input.upiPayeeName ? { upiPayeeName: input.upiPayeeName } : {}),
       contactEmail: input.contactEmail,
       contactPhone: input.contactPhone,
       showPhonePublicly: input.showPhonePublicly ?? true,
@@ -213,7 +216,9 @@ export async function upsertSellerProfile(
       ...(input.shopLocation ? { shopLocation: input.shopLocation } : {}),
       ...(input.shopMapUrl ? { shopMapUrl: input.shopMapUrl } : {}),
       defaultDeliveryType: input.defaultDeliveryType ?? "PHYSICAL",
-      template: input.template ?? existingSeller?.template ?? "GLOOMBOOK_GALLERY",
+      template: normalizeStorefrontTemplate(
+        input.template ?? existingSeller?.template
+      ),
       lastActiveAt: nowIso,
       avgConfirmationMinutes: existingSeller?.avgConfirmationMinutes ?? null,
       confirmedCountForAvg: existingSeller?.confirmedCountForAvg ?? 0,
@@ -981,14 +986,25 @@ export async function saveTelegramVerifiedPhone(params: {
 
   const db = getAdminDb();
   const nowIso = new Date().toISOString();
-  await db.collection("seller_secrets").doc(params.sellerId).set(
-    {
-      verifiedTelegramPhone: normalizedPhone,
-      verifiedTelegramPhoneAt: nowIso,
-      updatedAt: nowIso,
-    },
-    { merge: true }
-  );
+  await Promise.all([
+    db.collection("seller_secrets").doc(params.sellerId).set(
+      {
+        verifiedTelegramPhone: normalizedPhone,
+        verifiedTelegramPhoneAt: nowIso,
+        verifiedTelegramPhones: FieldValue.arrayUnion(normalizedPhone),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    ),
+    db.collection("user_profiles").doc(params.sellerId).set(
+      {
+        telegramVerifiedPhone: normalizedPhone,
+        telegramVerifiedPhones: FieldValue.arrayUnion(normalizedPhone),
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    ),
+  ]);
 
   return normalizedPhone;
 }

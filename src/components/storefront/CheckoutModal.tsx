@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
@@ -35,6 +35,7 @@ import {
   signInWithGooglePopup,
 } from "@/lib/firebase/client";
 import { uploadImageToR2 } from "@/lib/storage/image-webp";
+import { extractUtrFromScreenshot } from "@/lib/storage/screenshot-ocr";
 import { describeSellerPresence, formatInr } from "@/lib/time";
 import { GoogleColorLogo } from "@/components/ui/BrandIcons";
 import type { Product, SellerProfile, ShippingAddress } from "@/types/domain";
@@ -88,6 +89,12 @@ export function CheckoutModal({
   const [screenshotPreview, setScreenshotPreview] = useState<string | null>(null);
   const [copiedUpi, setCopiedUpi] = useState(false);
   const [generatedUpiQrDataUrl, setGeneratedUpiQrDataUrl] = useState<string>("");
+  const [scanningOcr, setScanningOcr] = useState(false);
+  const [ocrStatus, setOcrStatus] = useState<{
+    tone: "ok" | "warn";
+    text: string;
+  } | null>(null);
+  const ocrJobRef = useRef(0);
 
   // Loading & error states
   const [advancingStep, setAdvancingStep] = useState(false);
@@ -272,16 +279,47 @@ export function CheckoutModal({
     }
   }
 
-  function handleScreenshotChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handleScreenshotChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     setScreenshotFile(file);
     setErrorMessage(null);
+    setOcrStatus(null);
     const url = URL.createObjectURL(file);
     setScreenshotPreview((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return url;
     });
+
+    const jobId = ++ocrJobRef.current;
+    setScanningOcr(true);
+    try {
+      const { utr } = await extractUtrFromScreenshot(file);
+      if (ocrJobRef.current !== jobId) return;
+      if (utr) {
+        setUtrNumber(utr);
+        setOcrStatus({
+          tone: "ok",
+          text: `Auto-filled UTR ${utr} from screenshot — please verify.`,
+        });
+      } else {
+        setOcrStatus({
+          tone: "warn",
+          text: "Couldn't read UTR automatically — enter the 12 digits manually.",
+        });
+      }
+    } catch {
+      if (ocrJobRef.current === jobId) {
+        setOcrStatus({
+          tone: "warn",
+          text: "Couldn't scan screenshot — enter the 12-digit UTR manually.",
+        });
+      }
+    } finally {
+      if (ocrJobRef.current === jobId) {
+        setScanningOcr(false);
+      }
+    }
   }
 
   async function handleCopyUpi() {
@@ -373,7 +411,7 @@ export function CheckoutModal({
   const hasUpiId = Boolean(seller.upiId?.trim());
   const hasUpiQr = Boolean(seller.upiQrUrl?.trim());
   const upiDeepLink = hasUpiId
-    ? `upi://pay?pa=${encodeURIComponent(seller.upiId)}&pn=${encodeURIComponent(seller.businessName)}&am=${totalAmountInr}&cu=INR`
+    ? `upi://pay?pa=${encodeURIComponent(seller.upiId)}&pn=${encodeURIComponent(seller.upiPayeeName || seller.businessName)}&am=${totalAmountInr}&cu=INR`
     : null;
 
   useEffect(() => {
@@ -776,6 +814,11 @@ export function CheckoutModal({
                 <p className="font-mono-tabular mt-1 text-2xl font-bold text-[#0F172A]">
                   {formatInr(totalAmountInr)}
                 </p>
+                {generatedUpiQrDataUrl && (
+                  <p className="mt-0.5 text-[11px] font-medium text-emerald-700">
+                    Exact amount pre-filled automatically in QR
+                  </p>
+                )}
 
                 {displayedQrSrc && (
                   <div className="mx-auto my-3 flex h-44 w-44 max-w-full items-center justify-center rounded-2xl border border-slate-200/80 bg-white p-2.5">
@@ -786,6 +829,14 @@ export function CheckoutModal({
                       className="max-h-full max-w-full object-contain"
                     />
                   </div>
+                )}
+                {seller.upiPayeeName && (
+                  <p className="mb-3 text-xs text-[#52525B]">
+                    Account holder:{" "}
+                    <span className="font-semibold text-[#111111]">
+                      {seller.upiPayeeName}
+                    </span>
+                  </p>
                 )}
 
                 <div className="flex flex-wrap items-center justify-center gap-2">
@@ -864,8 +915,59 @@ export function CheckoutModal({
                 Paste the 12-digit UTR &amp; attach your screenshot below.
               </div>
 
-              {/* UTR + Payment Screenshot */}
+              {/* Payment Screenshot (Auto-OCR) + UTR */}
               <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-[#475569]">
+                      Payment Screenshot
+                    </label>
+                    {scanningOcr && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#52525B]">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Reading UTR...
+                      </span>
+                    )}
+                  </div>
+                  <label className="mt-1.5 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 py-3 text-xs transition-colors hover:border-[#0F172A]">
+                    <span className="flex min-w-0 items-center gap-2 font-medium text-[#0F172A]">
+                      <Upload className="h-4 w-4 shrink-0 text-[#475569]" />
+                      <span className="truncate">
+                        {screenshotFile
+                          ? screenshotFile.name
+                          : "Upload GPay / PhonePe / Paytm screenshot"}
+                      </span>
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handleScreenshotChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {ocrStatus && !scanningOcr && (
+                    <p
+                      className={`mt-1.5 text-[11px] ${
+                        ocrStatus.tone === "ok"
+                          ? "font-medium text-emerald-700"
+                          : "text-[#52525B]"
+                      }`}
+                    >
+                      {ocrStatus.text}
+                    </p>
+                  )}
+                  {screenshotPreview && (
+                    <div className="mt-2.5 rounded-xl border border-slate-200 bg-[#FAFAFC] p-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={screenshotPreview}
+                        alt="Payment screenshot preview"
+                        className="mx-auto max-h-36 rounded-lg object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <div className="flex items-center justify-between">
                     <label className="block text-xs font-medium text-[#475569]">
@@ -886,38 +988,6 @@ export function CheckoutModal({
                     }
                     className="font-mono-tabular mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm tracking-wider transition-colors focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#475569]">
-                    Payment Screenshot
-                  </label>
-                  <label className="mt-1.5 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 py-3 text-xs transition-colors hover:border-[#0F172A]">
-                    <span className="flex min-w-0 items-center gap-2 font-medium text-[#0F172A]">
-                      <Upload className="h-4 w-4 shrink-0 text-[#475569]" />
-                      <span className="truncate">
-                        {screenshotFile
-                          ? screenshotFile.name
-                          : "Upload GPay / PhonePe / Paytm screenshot"}
-                      </span>
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleScreenshotChange}
-                      className="hidden"
-                    />
-                  </label>
-                  {screenshotPreview && (
-                    <div className="mt-2.5 rounded-xl border border-slate-200 bg-[#FAFAFC] p-2">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={screenshotPreview}
-                        alt="Payment screenshot preview"
-                        className="mx-auto max-h-36 rounded-lg object-contain"
-                      />
-                    </div>
-                  )}
                 </div>
               </div>
 

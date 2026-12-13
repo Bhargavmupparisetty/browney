@@ -198,27 +198,49 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
 
-      // 1a. Order Payment Confirm / Reject
-      if (data.startsWith("confirm:") || data.startsWith("reject:")) {
+      // 1a. Order Payment Confirm / Reject / Undo
+      if (
+        data.startsWith("confirm:") ||
+        data.startsWith("reject:") ||
+        data.startsWith("undo:")
+      ) {
         const [action, orderId] = data.split(":");
         if (!orderId) return NextResponse.json({ ok: true });
 
-        const nextStatus = action === "confirm" ? "CONFIRMED" : "REJECTED";
-        const res = await transitionOrderStatus({
-          sellerId: seller.id,
-          orderId,
-          nextStatus,
-          verifiedVia: "TELEGRAM",
-        });
+        const nextStatus =
+          action === "confirm"
+            ? "CONFIRMED"
+            : action === "reject"
+              ? "REJECTED"
+              : "PENDING";
+        try {
+          const res = await transitionOrderStatus({
+            sellerId: seller.id,
+            orderId,
+            nextStatus,
+            verifiedVia: "TELEGRAM",
+          });
 
-        await answerTelegramCallbackQuery({
-          callbackQueryId: cq.id,
-          text: res.alreadyProcessed
-            ? `Already marked ${res.order.status}`
-            : nextStatus === "CONFIRMED"
-              ? `Confirmed ${formatInr(res.order.amountInr)}! Buyer emailed.`
-              : "Marked Not Received & stock restored.",
-        });
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text: res.alreadyProcessed
+              ? `Already marked ${res.order.status}`
+              : nextStatus === "PENDING"
+                ? "Reverted to Pending — choose Confirm or Not Received."
+                : nextStatus === "CONFIRMED"
+                  ? `Confirmed ${formatInr(res.order.amountInr)}! Buyer emailed.`
+                  : "Marked Not Received & stock restored.",
+          });
+        } catch (err) {
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text:
+              err instanceof Error
+                ? err.message
+                : "Could not update order status.",
+            showAlert: true,
+          });
+        }
 
         return NextResponse.json({ ok: true });
       }
