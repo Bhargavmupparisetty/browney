@@ -42,7 +42,12 @@ import { ReportStoreModal } from "@/components/storefront/ReportStoreModal";
 import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import {
+  getStorefrontTemplate,
+  STOREFRONT_TEMPLATE_STYLES,
+} from "@/config/storefront-templates";
+import {
   getRecentOrdersForStore,
+  pingStorefrontVisitOnce,
   saveDeviceStorefrontSnapshot,
   type DeviceRecentOrder,
 } from "@/lib/cache/device-cache";
@@ -148,6 +153,7 @@ export function StorefrontClient({
   const [swipeStartX, setSwipeStartX] = useState<number | null>(null);
 
   useEffect(() => {
+    pingStorefrontVisitOnce(seller.id);
     saveDeviceStorefrontSnapshot(seller.slug, {
       seller,
       products,
@@ -165,6 +171,8 @@ export function StorefrontClient({
   const socialEntries = Object.entries(seller.socialLinks || {}).filter(
     ([, val]) => Boolean(val && val.trim())
   );
+  const selectedTemplate = getStorefrontTemplate(seller.template);
+  const templateStyles = STOREFRONT_TEMPLATE_STYLES[selectedTemplate.id];
 
   const normalizedQuery = catalogQuery.trim().toLowerCase();
   const visibleProducts = products
@@ -199,7 +207,7 @@ export function StorefrontClient({
     });
 
   return (
-    <div className="relative isolate min-h-screen overflow-hidden bg-white text-[#0F172A]">
+    <div className={`relative isolate min-h-screen overflow-hidden ${templateStyles.page}`}>
       {/* Animated Top Ambient Glow */}
       <TopAmbientAurora />
 
@@ -234,7 +242,7 @@ export function StorefrontClient({
 
       <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 sm:py-6 lg:px-8">
         {/* Ultra-Minimal Single-Line Store Header (Products Immediately Above the Fold) */}
-        <header className="mb-5 flex items-center justify-between gap-3 border-b border-slate-200/80 pb-3.5">
+        <header className={`mb-5 flex items-center justify-between gap-3 border-b pb-3.5 ${templateStyles.header}`}>
           <div className="flex min-w-0 items-center gap-2.5">
             {seller.logoUrl ? (
               <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200/90 bg-white p-0.5 sm:h-9 sm:w-9">
@@ -246,11 +254,11 @@ export function StorefrontClient({
                 />
               </div>
             ) : (
-              <div className="font-display-brief flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#0F172A] text-sm font-bold text-white sm:h-9 sm:w-9">
+              <div className={`font-display-brief flex h-8 w-8 shrink-0 items-center justify-center text-sm font-bold sm:h-9 sm:w-9 ${templateStyles.brandMark}`}>
                 {seller.businessName.charAt(0).toUpperCase()}
               </div>
             )}
-            <h1 className="font-display-brief min-w-0 truncate text-base font-bold text-[#0F172A] sm:text-lg">
+            <h1 className={`min-w-0 truncate text-base font-bold sm:text-lg ${templateStyles.title}`}>
               {seller.businessName}
             </h1>
           </div>
@@ -368,9 +376,9 @@ export function StorefrontClient({
         {/* =====================================================================
             SECTION 1: PRODUCTS
             ===================================================================== */}
-        <section className="py-6 sm:py-9">
+        <section className={`border-b py-6 sm:py-9 ${templateStyles.section}`}>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
-            <h2 className="font-display-brief text-xl font-bold text-[#0F172A] sm:text-2xl">
+            <h2 className={`text-xl font-bold sm:text-2xl ${templateStyles.sectionTitle}`}>
               Products
             </h2>
             {products.length > 0 && (
@@ -510,10 +518,10 @@ export function StorefrontClient({
                     key={product.id}
                     href={`/gloombook/${seller.slug}/${product.id}`}
                     prefetch
-                    className="group flex flex-col overflow-hidden rounded-xl border border-[#E4E4E7] bg-white transition-colors hover:border-[#111111]/40"
+                    className={`group flex flex-col overflow-hidden border transition-all ${templateStyles.card}`}
                   >
                     <div
-                      className="relative aspect-square w-full overflow-hidden bg-white p-2 sm:p-3"
+                      className={`relative aspect-square w-full overflow-hidden p-2 sm:p-3 ${templateStyles.image}`}
                       onTouchStart={(e) => {
                         if (gallery.length > 1) {
                           setSwipeStartX(e.touches[0]?.clientX ?? null);
@@ -599,29 +607,29 @@ export function StorefrontClient({
                       )}
                     </div>
 
-                    <div className="flex flex-1 flex-col gap-1 border-t border-[#F4F4F5] p-3">
-                      <h3 className="line-clamp-2 text-xs font-medium leading-snug text-[#111111] sm:text-sm">
+                    <div className={`flex flex-1 flex-col gap-1 border-t p-3 ${templateStyles.details}`}>
+                      <h3 className={`line-clamp-2 text-xs font-medium leading-snug sm:text-sm ${templateStyles.ink}`}>
                         {product.title}
                       </h3>
 
                       {itemAvgRating && (
-                        <div className="flex items-center gap-1 text-[11px] text-[#52525B]">
+                        <div className={`flex items-center gap-1 text-[11px] ${templateStyles.muted}`}>
                           <FontAwesomeIcon
                             icon={faStar}
                             className="h-2.5 w-2.5 text-amber-400"
                           />
-                          <span className="font-medium text-[#111111]">
+                          <span className={`font-medium ${templateStyles.ink}`}>
                             {itemAvgRating}
                           </span>
                           <span>({itemReviews.length})</span>
                         </div>
                       )}
 
-                      <p className="font-mono-tabular mt-auto pt-0.5 text-sm font-bold text-[#111111] sm:text-base">
+                      <p className={`font-mono-tabular mt-auto pt-0.5 text-sm font-bold sm:text-base ${templateStyles.ink}`}>
                         {formatInr(product.priceInr)}
                       </p>
 
-                      <p className="truncate text-[11px] text-[#52525B]">
+                      <p className={`truncate text-[11px] ${templateStyles.muted}`}>
                         {deliveryLabel} ·{" "}
                         {isAvailable
                           ? product.stockCount === 1
@@ -638,7 +646,7 @@ export function StorefrontClient({
         </section>
 
         {/* Quiet Store Info & Legal Footer */}
-        <footer className="mt-10 space-y-3 border-t border-slate-200/80 pt-6 text-xs text-[#64748B]">
+        <footer className={`mt-10 space-y-3 border-t pt-6 text-xs ${templateStyles.footer}`}>
           {seller.bio && (
             <p className="max-w-xl text-[#475569]">{seller.bio}</p>
           )}

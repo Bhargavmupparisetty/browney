@@ -60,6 +60,8 @@ export const SAFEGUARD_LIMITS = {
   CONTACT_OTP: { limit: 8, windowSeconds: 600, prefix: "rl:otp" },
   /** Storefront Abuse / Fraud Report: max 5 reports / hour per IP */
   REPORT_CREATE: { limit: 5, windowSeconds: 3600, prefix: "rl:report" },
+  /** Storefront Unique Visit Beacon: max 25 pings / 60s per IP */
+  VISIT_TRACK: { limit: 25, windowSeconds: 60, prefix: "rl:visit" },
 } as const;
 
 export const MAX_TELEGRAM_CHATS_PER_SELLER = 5;
@@ -76,6 +78,8 @@ export const CACHE_TTLS = {
   SELLER_QNA_SECONDS: 3600,
   /** Verified Buyer Reviews (seconds) — busted immediately on new review */
   SELLER_REVIEWS_SECONDS: 3600,
+  /** Home page Top 10 Most Visited Studios leaderboard cache (seconds — 15 minutes) */
+  TOP_STUDIOS_LEADERBOARD_SECONDS: 900,
   /** Redis operation hard circuit-breaker timeout (milliseconds) */
   REDIS_TIMEOUT_MS: 450,
   /** Browser device cache TTL for storefront catalog snapshot (milliseconds) */

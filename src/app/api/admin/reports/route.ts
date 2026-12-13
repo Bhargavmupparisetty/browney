@@ -124,17 +124,25 @@ export async function PATCH(request: Request) {
 
     if (body.action === "RESOLVE" || body.action === "DISMISS") {
       const nextStatus = body.action === "RESOLVE" ? "RESOLVED" : "DISMISSED";
-      await reportRef.update({
-        status: nextStatus,
-        resolvedAt: nowIso,
-        resolvedBy: adminEmail,
-      });
+      const [, sellerSnap] = await Promise.all([
+        reportRef.update({
+          status: nextStatus,
+          resolvedAt: nowIso,
+          resolvedBy: adminEmail,
+        }),
+        db.collection("sellers").doc(report.sellerId).get(),
+      ]);
+      const currentSeller = sellerSnap.exists
+        ? (sellerSnap.data() as SellerProfile)
+        : null;
+
       return NextResponse.json({
         ok: true,
         data: {
           reportId: body.reportId,
           status: nextStatus,
-          sellerSuspended: Boolean(report.sellerSuspended),
+          sellerSuspended: Boolean(currentSeller?.suspended),
+          sellerSuspensionReason: currentSeller?.suspensionReason ?? null,
         },
       });
     }

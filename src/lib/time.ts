@@ -12,6 +12,8 @@ export interface IstPeriodBounds {
   currentHourIst: number;
   yearMonthKeyIst: string;
   monthLabelIst: string;
+  prevYearMonthKeyIst: string;
+  prevMonthLabelIst: string;
   isLastDayOfMonthIst: boolean;
 }
 
@@ -38,6 +40,16 @@ export function getIstPeriodBounds(now: Date = new Date()): IstPeriodBounds {
     year: "numeric",
   }).format(now);
 
+  const prevMonthDateUtc = new Date(Date.UTC(year, month - 1, 15, 0, 0, 0));
+  const prevYear = prevMonthDateUtc.getUTCFullYear();
+  const prevMonthIdx = prevMonthDateUtc.getUTCMonth();
+  const prevYearMonthKeyIst = `${prevYear}-${String(prevMonthIdx + 1).padStart(2, "0")}`;
+  const prevMonthLabelIst = new Intl.DateTimeFormat("en-IN", {
+    timeZone: "UTC",
+    month: "long",
+    year: "numeric",
+  }).format(prevMonthDateUtc);
+
   const todayStartUtcMs = Date.UTC(year, month, date, 0, 0, 0, 0) - IST_OFFSET_MS;
   const monthStartUtcMs = Date.UTC(year, month, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
   const prevMonthStartUtcMs = Date.UTC(year, month - 1, 1, 0, 0, 0, 0) - IST_OFFSET_MS;
@@ -49,6 +61,8 @@ export function getIstPeriodBounds(now: Date = new Date()): IstPeriodBounds {
     currentHourIst,
     yearMonthKeyIst,
     monthLabelIst,
+    prevYearMonthKeyIst,
+    prevMonthLabelIst,
     isLastDayOfMonthIst,
   };
 }

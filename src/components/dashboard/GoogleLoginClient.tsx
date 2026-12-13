@@ -7,11 +7,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faArrowLeft,
   faCircleNotch,
-  faLock,
-  faQrcode,
   faStore,
 } from "@fortawesome/free-solid-svg-icons";
-import { faTelegram } from "@fortawesome/free-brands-svg-icons";
 import {
   GoogleColorLogo,
   TopAmbientAurora,
@@ -116,31 +113,6 @@ export function GoogleLoginClient() {
               </>
             )}
           </button>
-
-          {/* Clear Workspace Properties Included (Open Scaling Icons) */}
-          <div className="grid grid-cols-3 gap-2 pt-1 text-center text-[11px] font-medium text-[#475569]">
-            <div className="group rounded-xl bg-[#F8FAFC] px-2 py-2.5 ring-1 ring-slate-200/70 transition-colors hover:bg-white">
-              <FontAwesomeIcon
-                icon={faQrcode}
-                className="mx-auto mb-1 block h-4 w-4 text-emerald-600 transition-transform duration-300 group-hover:scale-125"
-              />
-              0% UPI QR
-            </div>
-            <div className="group rounded-xl bg-[#F8FAFC] px-2 py-2.5 ring-1 ring-slate-200/70 transition-colors hover:bg-white">
-              <FontAwesomeIcon
-                icon={faTelegram}
-                className="mx-auto mb-1 block h-4 w-4 text-[#229ED9] transition-transform duration-300 group-hover:scale-125"
-              />
-              Telegram OS
-            </div>
-            <div className="group rounded-xl bg-[#F8FAFC] px-2 py-2.5 ring-1 ring-slate-200/70 transition-colors hover:bg-white">
-              <FontAwesomeIcon
-                icon={faLock}
-                className="mx-auto mb-1 block h-4 w-4 text-indigo-600 transition-transform duration-300 group-hover:scale-125"
-              />
-              Isolated Data
-            </div>
-          </div>
 
           <div className="border-t border-slate-200/80 pt-4">
             <Link

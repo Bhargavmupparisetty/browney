@@ -12,6 +12,10 @@ import {
   isValidInstagramInput,
   isValidUpiId,
 } from "@/lib/validation";
+import {
+  storefrontTemplateSchema,
+  type StorefrontTemplate,
+} from "@/config/storefront-templates";
 
 // ============================================================================
 // 1. Domain Interfaces (Stored in Cloud Firestore)
@@ -42,6 +46,7 @@ export interface SellerProfile {
   shopLocation?: string;
   shopMapUrl?: string;
   defaultDeliveryType?: "PHYSICAL" | "PICKUP" | "BOTH";
+  template?: StorefrontTemplate;
   suspended?: boolean;
   suspensionReason?: string | null;
   appealMessage?: string | null;
@@ -468,6 +473,7 @@ export const sellerProfileInputSchema = z.object({
     .enum(["PHYSICAL", "PICKUP", "BOTH"])
     .optional()
     .default("PHYSICAL"),
+  template: storefrontTemplateSchema.optional(),
   contactEmail: z
     .string()
     .trim()

@@ -248,26 +248,26 @@ export function StorefrontQrCard({
   }
 
   return (
-    <div className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-4">
-      <div className="flex flex-col items-center gap-3.5 sm:flex-row sm:items-center">
-        <div className="shrink-0 rounded-2xl border border-slate-200/80 bg-white p-2 shadow-2xs">
+    <div className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+      <div className="flex flex-col items-center gap-4 sm:flex-row sm:items-center">
+        <div className="shrink-0 rounded-2xl border border-slate-200 bg-white p-2 shadow-2xs">
           {qrPreview("h-24 w-24")}
         </div>
 
-        <div className="min-w-0 w-full flex-1 space-y-2 text-center sm:text-left">
+        <div className="min-w-0 w-full flex-1 space-y-2.5 text-center sm:text-left">
           <div className="flex items-center justify-center gap-2 sm:justify-between">
             <div className="min-w-0">
-              <p className="text-[11px] font-medium text-[#64748B]">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
                 Storefront Link &amp; QR
               </p>
               <h3 className="font-display-brief truncate text-base font-bold text-[#0F172A]">
                 {businessName || "Your Store"}
               </h3>
             </div>
-            <QrCode className="hidden h-4 w-4 shrink-0 text-[#475569] sm:block" />
+            <QrCode className="hidden h-4 w-4 shrink-0 text-[#334155] sm:block" />
           </div>
 
-          <p className="font-mono-tabular truncate rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 text-[11px] text-[#475569]">
+          <p className="font-mono-tabular truncate rounded-lg border border-slate-200 bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-medium text-[#334155]">
             {storefrontUrl}
           </p>
 
@@ -275,16 +275,16 @@ export function StorefrontQrCard({
             <button
               type="button"
               onClick={handleCopyLink}
-              className="inline-flex h-8 min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-slate-50"
+              className="inline-flex h-9 min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#0F172A] transition-colors hover:bg-slate-50"
             >
               {copied ? (
                 <>
-                  <Check className="h-3 w-3 shrink-0 text-emerald-600" />
+                  <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                   <span>Copied</span>
                 </>
               ) : (
                 <>
-                  <Copy className="h-3 w-3 shrink-0 text-[#475569]" />
+                  <Copy className="h-3.5 w-3.5 shrink-0 text-[#475569]" />
                   <span>Copy Link</span>
                 </>
               )}
@@ -294,9 +294,9 @@ export function StorefrontQrCard({
               type="button"
               onClick={handleDownloadQr}
               disabled={!qrDataUrl}
-              className="inline-flex h-8 min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] px-2.5 text-xs font-medium text-white transition-colors hover:bg-[#1E293B] disabled:opacity-50"
+              className="inline-flex h-9 min-w-[92px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0F172A] px-3 text-xs font-medium text-white transition-colors hover:bg-[#1E293B] disabled:opacity-50"
             >
-              <Download className="h-3 w-3 shrink-0" />
+              <Download className="h-3.5 w-3.5 shrink-0" />
               <span>Save QR</span>
             </button>
           </div>

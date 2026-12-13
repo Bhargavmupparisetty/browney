@@ -225,3 +225,32 @@ export function loadDeviceStorefrontSnapshot<T>(
     return null;
   }
 }
+
+// ----------------------------------------------------------------------------
+// 4. Monthly Studio Visit Beacon (Once per Browser Session per Studio)
+// ----------------------------------------------------------------------------
+
+const sessionPingedStudios = new Set<string>();
+
+export function pingStorefrontVisitOnce(sellerId: string): void {
+  if (!sellerId || typeof window === "undefined") return;
+  const sessionKey = `gb:visit:pinged:${sellerId}`;
+
+  try {
+    if (window.sessionStorage && window.sessionStorage.getItem(sessionKey) === "1") {
+      return;
+    }
+    window.sessionStorage?.setItem(sessionKey, "1");
+  } catch {
+    if (sessionPingedStudios.has(sellerId)) return;
+  }
+
+  sessionPingedStudios.add(sellerId);
+
+  fetch("/api/visits/track", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sellerId }),
+    keepalive: true,
+  }).catch(() => undefined);
+}

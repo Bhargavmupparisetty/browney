@@ -1,7 +1,13 @@
 import jsQR from "jsqr";
 import QRCode from "qrcode";
 import { describe, expect, it } from "vitest";
+import * as webpush from "web-push";
 import { SAFEGUARD_LIMITS } from "@/config/constants";
+import { aggregateOrdersForAnalytics } from "@/modules/analytics/analytics.service";
+import {
+  acquireVisitDedupSlot,
+  hashVisitorIdentifier,
+} from "@/modules/analytics/studio-visits.service";
 import { checkMemoryRateLimit } from "@/lib/cache/ratelimit";
 import {
   assertTenantScreenshotKey,
@@ -519,5 +525,105 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
       buyerPhone: "9876543210",
     });
     expect(intentTooManyQty.success).toBe(false);
+  });
+
+  it("includes both CONFIRMED and SHIPPED orders and multi-unit quantities in analytics totals", () => {
+    const now = new Date("2026-12-13T08:00:00.000Z");
+    const todayIso = "2026-12-13T04:00:00.000Z";
+
+    const baseOrder = {
+      id: "00000000-0000-4000-8000-000000000001",
+      sellerId: "seller_1",
+      productId: "prod_1",
+      productTitle: "Cotton Kurta",
+      productType: "PHYSICAL" as const,
+      buyerName: "Asha Rao",
+      buyerEmail: "asha@example.com",
+      buyerPhone: "9876543210",
+      shippingAddress: null,
+      amountInr: 1500,
+      utrNumber: "123456789012",
+      screenshotKey: "private/seller_1/orders/a.webp",
+      orderToken: "00000000-0000-4000-8000-000000000011",
+      reviewToken: "00000000-0000-4000-8000-000000000012",
+      reviewUsed: false,
+      verifiedVia: "TELEGRAM" as const,
+      telegramMessageId: null,
+      createdAt: todayIso,
+      confirmedAt: todayIso,
+      rejectedAt: null,
+    };
+
+    const stats = aggregateOrdersForAnalytics(
+      [
+        { ...baseOrder, status: "CONFIRMED", quantity: 1, amountInr: 500 },
+        {
+          ...baseOrder,
+          id: "00000000-0000-4000-8000-000000000002",
+          status: "SHIPPED",
+          quantity: 3,
+          amountInr: 1500,
+          shippedAt: "2026-12-13T06:00:00.000Z",
+        },
+        {
+          ...baseOrder,
+          id: "00000000-0000-4000-8000-000000000003",
+          status: "PENDING",
+          quantity: 2,
+          amountInr: 1000,
+          confirmedAt: null,
+        },
+      ],
+      now
+    );
+
+    expect(stats.todayRevenueInr).toBe(2000);
+    expect(stats.todayConfirmedCount).toBe(2);
+    expect(stats.monthRevenueInr).toBe(2000);
+    expect(stats.lifetimeRevenueInr).toBe(2000);
+    expect(stats.lifetimeConfirmedCount).toBe(2);
+    expect(stats.pendingPipelineInr).toBe(1000);
+    expect(stats.pendingOrdersCount).toBe(1);
+    expect(stats.topProducts[0]?.unitsSold).toBe(4);
+    expect(stats.topProducts[0]?.revenueInr).toBe(2000);
+  });
+
+  it("resolves web-push v4 ESM named exports cleanly at runtime", () => {
+    expect(typeof webpush.setVapidDetails).toBe("function");
+    expect(typeof webpush.sendNotification).toBe("function");
+  });
+
+  it("computes previous calendar month IST keys cleanly including Jan -> Dec year rollover", () => {
+    const dec2026 = getIstPeriodBounds(new Date("2026-12-13T05:00:00.000Z"));
+    expect(dec2026.yearMonthKeyIst).toBe("2026-12");
+    expect(dec2026.prevYearMonthKeyIst).toBe("2026-11");
+    expect(dec2026.prevMonthLabelIst).toBe("November 2026");
+
+    // Jan 1, 2027 at 01:00 AM IST == 2026-12-31T19:30:00.000Z
+    const jan2027 = getIstPeriodBounds(new Date("2026-12-31T19:30:00.000Z"));
+    expect(jan2027.yearMonthKeyIst).toBe("2027-01");
+    expect(jan2027.prevYearMonthKeyIst).toBe("2026-12");
+    expect(jan2027.prevMonthLabelIst).toBe("December 2026");
+  });
+
+  it("deduplicates studio visits per hashed IP over a 6-hour window", async () => {
+    const ipHashA = hashVisitorIdentifier("203.0.113.45");
+    const ipHashB = hashVisitorIdentifier("198.51.100.22");
+    expect(ipHashA).toHaveLength(24);
+    expect(ipHashA).not.toBe(ipHashB);
+
+    const t0 = 1_800_000_000_000;
+    // First visit counts
+    expect(await acquireVisitDedupSlot("seller_top_1", ipHashA, t0)).toBe(true);
+    // Page refresh 30 seconds later from same visitor is ignored
+    expect(await acquireVisitDedupSlot("seller_top_1", ipHashA, t0 + 30_000)).toBe(false);
+    // Different visitor IP on same studio counts
+    expect(await acquireVisitDedupSlot("seller_top_1", ipHashB, t0 + 30_000)).toBe(true);
+    // Same visitor visiting a DIFFERENT studio counts
+    expect(await acquireVisitDedupSlot("seller_top_2", ipHashA, t0 + 30_000)).toBe(true);
+    // After 6 hours + 1 second, same visitor counts again
+    expect(
+      await acquireVisitDedupSlot("seller_top_1", ipHashA, t0 + 6 * 60 * 60 * 1000 + 1000)
+    ).toBe(true);
   });
 });

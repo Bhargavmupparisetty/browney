@@ -6,6 +6,7 @@ import {
   sendOrderConfirmedReviewEmail,
   sendOrderLoggedEmail,
   sendOrderRejectedEmail,
+  sendOrderShippedEmail,
 } from "@/lib/notifications/email";
 import {
   deleteTelegramMessage,
@@ -698,6 +699,19 @@ export async function transitionOrderStatus(params: {
       utrNumber: result.order.utrNumber,
       orderToken: result.order.orderToken,
       reviewToken: result.order.reviewToken,
+    });
+  } else if (params.nextStatus === "SHIPPED") {
+    await sendOrderShippedEmail({
+      to: result.order.buyerEmail,
+      buyerName: result.order.buyerName,
+      businessName: result.seller.businessName,
+      productTitle: result.order.productTitle,
+      quantity: result.order.quantity,
+      selectedVariant: result.order.selectedVariant,
+      trackingNumber: result.order.trackingNumber,
+      trackingUrl: result.order.trackingUrl,
+      orderToken: result.order.orderToken,
+      reviewToken: !result.order.reviewUsed ? result.order.reviewToken : null,
     });
   } else if (params.nextStatus === "REJECTED") {
     await sendOrderRejectedEmail({

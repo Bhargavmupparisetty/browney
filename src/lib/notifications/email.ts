@@ -41,6 +41,8 @@ function renderModernBriefEmailLayout(title: string, bodyHtml: string): string {
   </div>`;
 }
 
+const BREVO_TIMEOUT_MS = 6500;
+
 async function sendViaBrevo(params: {
   to: string;
   subject: string;
@@ -63,6 +65,7 @@ async function sendViaBrevo(params: {
         subject: params.subject,
         htmlContent: params.html,
       }),
+      signal: AbortSignal.timeout(BREVO_TIMEOUT_MS),
     });
 
     if (!res.ok) {
@@ -193,6 +196,59 @@ export async function sendOrderConfirmedReviewEmail(params: {
   return safeSendEmail({
     to: params.to,
     subject: `Payment Confirmed: ${params.productTitle} (${params.businessName})`,
+    html,
+  });
+}
+
+export async function sendOrderShippedEmail(params: {
+  to: string;
+  buyerName: string;
+  businessName: string;
+  productTitle: string;
+  quantity?: number;
+  selectedVariant?: string | null;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
+  orderToken: string;
+  reviewToken?: string | null;
+}): Promise<boolean> {
+  const receiptUrl = `${env.appUrl}/order/${params.orderToken}`;
+  const qtyLabel =
+    params.quantity && params.quantity > 1 ? `${params.quantity}× ` : "";
+  const variantLabel = params.selectedVariant
+    ? ` (${escapeHtml(params.selectedVariant)})`
+    : "";
+  const safeTrackingUrl =
+    params.trackingUrl && /^https?:\/\/.+/i.test(params.trackingUrl)
+      ? escapeHtml(params.trackingUrl)
+      : null;
+
+  const trackingBlock =
+    params.trackingNumber || safeTrackingUrl
+      ? `<div style="border:1px solid #E2E8F0;border-radius:12px;padding:16px;margin:18px 0;background:#F8FAFC;font-size:13px;color:#0F172A;">
+           ${params.trackingNumber ? `<div style="font-family:monospace;">Tracking Number: <strong>${escapeHtml(params.trackingNumber)}</strong></div>` : ""}
+           ${safeTrackingUrl ? `<div style="margin-top:10px;"><a href="${safeTrackingUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:500;font-size:13px;">Track Shipment →</a></div>` : ""}
+         </div>`
+      : "";
+
+  const reviewBlock = params.reviewToken
+    ? `<hr style="border:0;border-top:1px solid #E2E8F0;margin:22px 0;" />
+       <p style="margin-bottom:10px;font-size:14px;">Once your package arrives, share a single-use <strong style="color:#0F172A;">Verified Buyer Review</strong>:</p>
+       <p><a href="${env.appUrl}/review/${params.reviewToken}" style="display:inline-block;background:#F5F5F7;color:#0F172A;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:500;font-size:13px;">Write Verified Review →</a></p>`
+    : "";
+
+  const html = renderModernBriefEmailLayout(
+    `Order Shipped — ${params.businessName}`,
+    `<p style="color:#0F172A;">Hi ${escapeHtml(params.buyerName)},</p>
+     <p><strong style="color:#0F172A;">${escapeHtml(params.businessName)}</strong> has dispatched your order for <strong style="color:#0F172A;">${qtyLabel}${escapeHtml(params.productTitle)}${variantLabel}</strong>.</p>
+     ${trackingBlock}
+     <p><a href="${receiptUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:10px 20px;border-radius:10px;font-weight:500;font-size:14px;">View Live Order Receipt →</a></p>
+     ${reviewBlock}`
+  );
+
+  return safeSendEmail({
+    to: params.to,
+    subject: `Order Shipped: ${params.productTitle} (${params.businessName})`,
     html,
   });
 }

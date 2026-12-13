@@ -213,6 +213,7 @@ export async function upsertSellerProfile(
       ...(input.shopLocation ? { shopLocation: input.shopLocation } : {}),
       ...(input.shopMapUrl ? { shopMapUrl: input.shopMapUrl } : {}),
       defaultDeliveryType: input.defaultDeliveryType ?? "PHYSICAL",
+      template: input.template ?? existingSeller?.template ?? "GLOOMBOOK_GALLERY",
       lastActiveAt: nowIso,
       avgConfirmationMinutes: existingSeller?.avgConfirmationMinutes ?? null,
       confirmedCountForAvg: existingSeller?.confirmedCountForAvg ?? 0,

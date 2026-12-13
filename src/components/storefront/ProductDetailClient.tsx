@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { AskQuestionModal } from "@/components/storefront/AskQuestionModal";
 import { CheckoutModal } from "@/components/storefront/CheckoutModal";
+import { pingStorefrontVisitOnce } from "@/lib/cache/device-cache";
 import { formatInr, formatIstDateTime } from "@/lib/time";
 import type {
   Product,
@@ -65,6 +66,10 @@ export function ProductDetailClient({
       : null;
 
   const anyOverlayOpen = lightboxOpen || showCheckout || showAskQna;
+
+  useEffect(() => {
+    pingStorefrontVisitOnce(seller.id);
+  }, [seller.id]);
 
   useEffect(() => {
     if (!anyOverlayOpen || typeof window === "undefined") return;

@@ -123,7 +123,7 @@ export function HeroHorizontalFlowMarquee() {
         {doubled.map((item, idx) => (
           <div
             key={`${item.step}-${idx}`}
-            className="group flex shrink-0 items-center gap-3.5 rounded-xl border border-slate-200/85 bg-white/95 px-4 py-3 shadow-xs transition-all duration-300 hover:border-slate-300 hover:shadow-md"
+            className="group flex shrink-0 items-center gap-3.5 rounded-xl border border-slate-200/85 bg-white px-4 py-3 shadow-[0_10px_24px_-16px_rgba(0,0,0,0.6)] transition-all duration-300 hover:border-slate-300 hover:bg-white hover:shadow-md"
           >
             <FontAwesomeIcon
               icon={item.icon}

@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import webpush from "web-push";
+import * as webpush from "web-push";
 import { capabilities, env } from "@/config/env";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { logger } from "@/lib/logger";

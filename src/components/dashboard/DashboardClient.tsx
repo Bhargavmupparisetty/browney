@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
-  faAlignLeft,
   faArrowLeft,
   faArrowUpRightFromSquare,
   faBell,
@@ -17,30 +17,21 @@ import {
   faChevronDown,
   faCircleCheck,
   faCircleNotch,
-  faCircleXmark,
   faCloudArrowUp,
   faComments,
   faCopy,
-  faDownload,
   faEnvelope,
   faFloppyDisk,
   faGlobe,
-  faIndianRupeeSign,
-  faLayerGroup,
   faLeaf,
   faLink,
   faLocationDot,
-  faPaperPlane,
-  faPenToSquare,
   faPhone,
   faPlus,
   faQrcode,
   faRightFromBracket,
   faRotate,
-  faMagnifyingGlass,
   faSliders,
-  faTag,
-  faTrashCan,
   faTruckFast,
   faUser,
   faWallet,
@@ -50,6 +41,10 @@ import { faInstagram, faTelegram } from "@fortawesome/free-brands-svg-icons";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
 import { INDIAN_PHONE_REGEX, MAX_TELEGRAM_CHATS_PER_SELLER, RESERVED_SLUGS, SLUG_REGEX } from "@/config/constants";
+import {
+  STOREFRONT_TEMPLATE_OPTIONS,
+  type StorefrontTemplate,
+} from "@/config/storefront-templates";
 import { signOutFirebaseClient } from "@/lib/firebase/client";
 import { formatByteSize, uploadImageToR2 } from "@/lib/storage/image-webp";
 import { detectUpiQrFromFile } from "@/lib/storage/qr-validate";
@@ -59,7 +54,26 @@ import {
   isValidInstagramInput,
   isValidUpiId,
 } from "@/lib/validation";
-import { formatInr, formatIstDateTime } from "@/lib/time";
+import { formatIstDateTime } from "@/lib/time";
+
+const OrdersAnalyticsTab = dynamic(() =>
+  import("@/components/dashboard/tabs/OrdersAnalyticsTab").then(
+    (m) => m.OrdersAnalyticsTab
+  )
+);
+const ProductsCatalogTab = dynamic(() =>
+  import("@/components/dashboard/tabs/ProductsCatalogTab").then(
+    (m) => m.ProductsCatalogTab
+  )
+);
+const BuyerQnaTab = dynamic(() =>
+  import("@/components/dashboard/tabs/BuyerQnaTab").then((m) => m.BuyerQnaTab)
+);
+const UserProfileSection = dynamic(() =>
+  import("@/components/dashboard/tabs/UserProfileSection").then(
+    (m) => m.UserProfileSection
+  )
+);
 import {
   DEFAULT_TELEGRAM_PREFS,
   type Order,
@@ -129,7 +143,7 @@ export function DashboardClient({
     "orders" | "products" | "qna" | "profile" | "settings"
   >(initialProfile ? "orders" : "settings");
   const [onboardingMode, setOnboardingMode] = useState(!initialProfile);
-  const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | 4>(1);
+  const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -210,6 +224,15 @@ export function DashboardClient({
     setBannerMsg(null);
   }, [activeTab]);
 
+  useEffect(() => {
+    if (!onboardingMode || onboardingStep !== 5) return;
+    const timer = window.setTimeout(() => {
+      setOnboardingMode(false);
+      setActiveTab("orders");
+    }, 2800);
+    return () => window.clearTimeout(timer);
+  }, [onboardingMode, onboardingStep]);
+
   // --- Profile Settings Form State ---
   const [businessName, setBusinessName] = useState(
     initialProfile?.businessName || ""
@@ -251,6 +274,9 @@ export function DashboardClient({
     message?: string;
   }>({ state: "idle" });
   const [logoUrl, setLogoUrl] = useState(initialProfile?.logoUrl || "");
+  const [storefrontTemplate, setStorefrontTemplate] = useState<StorefrontTemplate>(
+    initialProfile?.template || "GLOOMBOOK_GALLERY"
+  );
   const [uploadingQr, setUploadingQr] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [showOptionalSettings, setShowOptionalSettings] = useState(
@@ -675,6 +701,7 @@ export function DashboardClient({
           upiQrUrl,
           logoUrl,
           defaultDeliveryType,
+          template: storefrontTemplate,
         }),
       });
       const json = await res.json();
@@ -689,8 +716,8 @@ export function DashboardClient({
         text: `Storefront published at /gloombook/${json.data.profile.slug}`,
         scope: "settings",
       });
-      if (onboardingMode && onboardingStep === 2) {
-        setOnboardingStep(3);
+      if (onboardingMode && onboardingStep === 3) {
+        setOnboardingStep(4);
       }
     } catch (err) {
       setBannerMsg({
@@ -701,6 +728,60 @@ export function DashboardClient({
     } finally {
       setSavingProfile(false);
     }
+  }
+
+  function handleAdvanceFromStudioSetup() {
+    const cleanName = businessName.trim();
+    const cleanSlug = slug.trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      setBannerMsg({ tone: "err", text: "Add your business name before continuing.", scope: "settings" });
+      return;
+    }
+    if (!SLUG_REGEX.test(cleanSlug) || cleanSlug.length < 3) {
+      setBannerMsg({ tone: "err", text: "Choose a valid storefront URL before continuing.", scope: "settings" });
+      return;
+    }
+    if (slugCheck.state === "taken") {
+      setBannerMsg({ tone: "err", text: "Choose an available storefront URL before continuing.", scope: "settings" });
+      return;
+    }
+    if (!contactEmail.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail.trim())) {
+      setBannerMsg({ tone: "err", text: "Add a valid store contact email before continuing.", scope: "settings" });
+      return;
+    }
+    if (!INDIAN_PHONE_REGEX.test(contactPhone.trim())) {
+      setBannerMsg({ tone: "err", text: "Add a valid 10-digit store contact number before continuing.", scope: "settings" });
+      return;
+    }
+
+    setBannerMsg(null);
+    setShowOptionalSettings(true);
+    setOnboardingStep(3);
+  }
+
+  function handleLaunchStudio() {
+    try {
+      const audioContext = new window.AudioContext();
+      const now = audioContext.currentTime;
+      [523.25, 659.25, 783.99].forEach((frequency, index) => {
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.type = "sine";
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.0001, now + index * 0.09);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + index * 0.09 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + index * 0.09 + 0.42);
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        oscillator.start(now + index * 0.09);
+        oscillator.stop(now + index * 0.09 + 0.45);
+      });
+      window.setTimeout(() => void audioContext.close(), 800);
+    } catch {
+      // Audio is a small enhancement; launching must still work when it is blocked.
+    }
+    setOnboardingStep(5);
   }
 
   useEffect(() => {
@@ -1415,74 +1496,6 @@ export function DashboardClient({
     }
   }
 
-  const toIstDateKey = (iso: string) =>
-    new Date(iso).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); // YYYY-MM-DD
-
-  const toIstMonthKey = (iso: string) => toIstDateKey(iso).slice(0, 7); // YYYY-MM
-
-  const formatIstMonthLabel = (monthKey: string) => {
-    const [y, m] = monthKey.split("-").map(Number);
-    if (!y || !m) return monthKey;
-    return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-IN", {
-      month: "long",
-      year: "numeric",
-      timeZone: "UTC",
-    });
-  };
-
-  const todayIstKey = toIstDateKey(new Date().toISOString());
-  const yesterdayIstKey = toIstDateKey(
-    new Date(Date.now() - 86400000).toISOString()
-  );
-
-  const formatIstDayHeader = (dateKey: string) => {
-    const [y, m, d] = dateKey.split("-").map(Number);
-    if (!y || !m || !d) return dateKey;
-    const formatted = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(
-      "en-IN",
-      { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }
-    );
-    if (dateKey === todayIstKey) return `Today · ${formatted}`;
-    if (dateKey === yesterdayIstKey) return `Yesterday · ${formatted}`;
-    return formatted;
-  };
-
-  const availableOrderMonths = Array.from(
-    new Set(orders.map((o) => toIstMonthKey(o.createdAt)))
-  ).sort((a, b) => b.localeCompare(a));
-
-  const normalizedQuery = orderSearch.trim().toLowerCase();
-  const filteredOrders = orders.filter((o) => {
-    if (orderFilter !== "ALL" && o.status !== orderFilter) return false;
-    if (
-      orderMonthFilter !== "ALL" &&
-      toIstMonthKey(o.createdAt) !== orderMonthFilter
-    ) {
-      return false;
-    }
-    if (!normalizedQuery) return true;
-    return (
-      o.utrNumber.toLowerCase().includes(normalizedQuery) ||
-      o.buyerName.toLowerCase().includes(normalizedQuery) ||
-      o.buyerPhone.includes(normalizedQuery) ||
-      o.productTitle.toLowerCase().includes(normalizedQuery)
-    );
-  });
-
-  const groupedOrdersByDate = Array.from(
-    filteredOrders.reduce((map, order) => {
-      const key = toIstDateKey(order.createdAt);
-      const list = map.get(key) || [];
-      list.push(order);
-      map.set(key, list);
-      return map;
-    }, new Map<string, typeof filteredOrders>())
-  ).sort((a, b) => b[0].localeCompare(a[0]));
-
-  const filteredConfirmedTotal = filteredOrders
-    .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
-    .reduce((sum, o) => sum + o.amountInr, 0);
-
   useEffect(() => {
     if (!profileMenuOpen) return;
     function handleOutsideClick(e: MouseEvent) {
@@ -1518,7 +1531,7 @@ export function DashboardClient({
     <div className="relative isolate min-h-screen overflow-x-clip bg-white text-[#0F172A]">
       <TopAmbientAurora />
 
-      <div className="mx-auto max-w-6xl px-4 py-5 sm:px-8 sm:py-10">
+      <div className="relative mx-auto max-w-6xl px-4 py-5 sm:px-8 sm:py-10">
         {/* Clean Modern Header — No Email Text Clutter, Top-Right Profile Settings Menu */}
         <header className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-4 sm:gap-4 sm:pb-6">
           <div className="min-w-0">
@@ -1892,1353 +1905,210 @@ export function DashboardClient({
           </div>
         )}
 
-        {/* ===================================================================
-            TAB 1: ORDERS, MONEY TRACING & IST ANALYTICS
-            =================================================================== */}
         {!onboardingMode && activeTab === "orders" && (
-          <div className="space-y-6 py-8">
-            {/* Unified Ledger Metric Strip — 2x2 Compact on Phone, 4x1 on Desktop */}
-            <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-slate-200/90 bg-white lg:grid-cols-4">
-              <div className="min-w-0 border-r border-b border-slate-200/80 p-4 sm:p-5 lg:border-b-0">
-                <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-                  Today · IST
-                </p>
-                <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-                  {formatInr(analytics.todayRevenueInr)}
-                </p>
-                <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-                  {analytics.todayConfirmedCount} verified{" "}
-                  {analytics.todayConfirmedCount === 1 ? "order" : "orders"}
-                </p>
+          <OrdersAnalyticsTab
+            orders={orders}
+            analytics={analytics}
+            orderFilter={orderFilter}
+            setOrderFilter={setOrderFilter}
+            orderMonthFilter={orderMonthFilter}
+            setOrderMonthFilter={setOrderMonthFilter}
+            orderSearch={orderSearch}
+            setOrderSearch={setOrderSearch}
+            processingOrderId={processingOrderId}
+            shippingOrderId={shippingOrderId}
+            setShippingOrderId={setShippingOrderId}
+            trackingNumberDraft={trackingNumberDraft}
+            setTrackingNumberDraft={setTrackingNumberDraft}
+            trackingUrlDraft={trackingUrlDraft}
+            setTrackingUrlDraft={setTrackingUrlDraft}
+            handleVerifyOrder={handleVerifyOrder}
+          />
+        )}
+
+        {!onboardingMode && activeTab === "products" && (
+          <ProductsCatalogTab
+            products={products}
+            initialSubscriberCount={initialSubscriberCount}
+            productView={productView}
+            setProductView={setProductView}
+            editingProductId={editingProductId}
+            resetProductForm={resetProductForm}
+            handleSaveProduct={handleSaveProduct}
+            prodTitle={prodTitle}
+            setProdTitle={setProdTitle}
+            prodPrice={prodPrice}
+            setProdPrice={setProdPrice}
+            prodDesc={prodDesc}
+            setProdDesc={setProdDesc}
+            prodType={prodType}
+            setProdType={setProdType}
+            shopLocation={shopLocation}
+            shopMapUrl={shopMapUrl}
+            onJumpToLocationSettings={() => {
+              setShowOptionalSettings(true);
+              setActiveTab("settings");
+            }}
+            prodVariants={prodVariants}
+            setProdVariants={setProdVariants}
+            prodStockCount={prodStockCount}
+            setProdStockCount={setProdStockCount}
+            prodImageUrls={prodImageUrls}
+            setProdImageUrls={setProdImageUrls}
+            uploadingProdImg={uploadingProdImg}
+            handleProductImgUpload={handleProductImgUpload}
+            bannerMsg={bannerMsg}
+            savingProduct={savingProduct}
+            productSearch={productSearch}
+            setProductSearch={setProductSearch}
+            handleToggleProductStock={handleToggleProductStock}
+            startEditProduct={startEditProduct}
+            confirmDeleteProdId={confirmDeleteProdId}
+            setConfirmDeleteProdId={setConfirmDeleteProdId}
+            deletingProdId={deletingProdId}
+            handleDeleteProduct={handleDeleteProduct}
+          />
+        )}
+
+        {!onboardingMode && activeTab === "qna" && (
+          <BuyerQnaTab
+            qnaList={qnaList}
+            editingQnaId={editingQnaId}
+            setEditingQnaId={setEditingQnaId}
+            replyDrafts={replyDrafts}
+            setReplyDrafts={setReplyDrafts}
+            savingQnaId={savingQnaId}
+            handleSaveQnaAnswer={handleSaveQnaAnswer}
+          />
+        )}
+
+        {/* ===================================================================
+            GUIDED FIRST-TIME ONBOARDING CHECKLIST
+            =================================================================== */}
+        {onboardingMode && onboardingStep <= 5 && (
+          <aside className="mx-auto w-full max-w-4xl px-4 pt-5 sm:px-6 lg:pt-7">
+            <div className="px-1 py-2 sm:px-2">
+              <div className="mb-3 flex items-center justify-between gap-4">
+                <p className="text-[11px] font-semibold tracking-[0.16em] text-[#475569] uppercase">Launch checklist</p>
+                <p className="text-xs font-medium text-[#334155]">Step {onboardingStep} <span className="text-[#475569]">of 5</span></p>
               </div>
-
-              <div className="min-w-0 border-b border-slate-200/80 p-4 sm:p-5 lg:border-r lg:border-b-0">
-                <div className="flex items-center justify-between gap-1.5">
-                  <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-                    This Month
-                  </p>
-                  {analytics.momGrowthPercent !== null && (
-                    <span
-                      className={`font-mono-tabular text-[10px] font-semibold sm:text-[11px] ${
-                        analytics.momGrowthPercent >= 0
-                          ? "text-emerald-700"
-                          : "text-red-700"
-                      }`}
-                    >
-                      {analytics.momGrowthPercent >= 0 ? "+" : ""}
-                      {analytics.momGrowthPercent}%
-                    </span>
-                  )}
-                </div>
-                <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-                  {formatInr(analytics.monthRevenueInr)}
-                </p>
-                <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-                  {analytics.monthConfirmedCount} confirmed
-                </p>
-              </div>
-
-              <div className="min-w-0 border-r border-slate-200/80 p-4 sm:p-5">
-                <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#64748B] sm:text-xs">
-                  {analytics.pendingOrdersCount > 0 && (
-                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500" />
-                  )}
-                  Pending Check
-                </p>
-                <p
-                  className={`font-mono-tabular mt-1 text-xl font-bold tracking-tight sm:mt-1.5 sm:text-2xl ${
-                    analytics.pendingOrdersCount > 0
-                      ? "text-amber-700"
-                      : "text-[#0F172A]"
-                  }`}
-                >
-                  {formatInr(analytics.pendingPipelineInr)}
-                </p>
-                <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-                  {analytics.pendingOrdersCount} awaiting UTR
-                </p>
-              </div>
-
-              <div className="min-w-0 p-4 sm:p-5">
-                <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-                  Lifetime
-                </p>
-                <p className="font-mono-tabular mt-1 text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl">
-                  {formatInr(analytics.lifetimeRevenueInr)}
-                </p>
-                <p className="mt-1 text-[11px] text-[#64748B] sm:text-xs">
-                  Avg {formatInr(analytics.averageOrderValueInr)} ·{" "}
-                  {analytics.lifetimeConfirmedCount} total
-                </p>
-              </div>
-            </div>
-
-            {/* Clean Breakdown + Top Products */}
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 lg:col-span-5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-                    Order Funnel
-                  </h2>
-                  <span className="font-mono-tabular text-xs text-[#64748B]">
-                    {orders.length} total
-                  </span>
-                </div>
-
-                {orders.length > 0 && (
-                  <div className="mt-3 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="bg-emerald-600"
-                      style={{
-                        width: `${(analytics.lifetimeConfirmedCount / orders.length) * 100}%`,
-                      }}
-                    />
-                    <div
-                      className="bg-amber-400"
-                      style={{
-                        width: `${(analytics.pendingOrdersCount / orders.length) * 100}%`,
-                      }}
-                    />
-                    <div
-                      className="bg-red-400"
-                      style={{
-                        width: `${(analytics.rejectedOrdersCount / orders.length) * 100}%`,
-                      }}
-                    />
-                  </div>
-                )}
-
-                <div className="mt-4 divide-y divide-slate-100 text-xs">
-                  <div className="flex items-center justify-between py-2">
-                    <span className="flex items-center gap-2 text-[#475569]">
-                      <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                      Confirmed
-                    </span>
-                    <span className="font-mono-tabular font-medium text-[#0F172A]">
-                      {analytics.lifetimeConfirmedCount} ·{" "}
-                      {formatInr(analytics.lifetimeRevenueInr)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <span className="flex items-center gap-2 text-[#475569]">
-                      <span className="h-2 w-2 rounded-full bg-amber-400" />
-                      Pending
-                    </span>
-                    <span className="font-mono-tabular font-medium text-[#0F172A]">
-                      {analytics.pendingOrdersCount} ·{" "}
-                      {formatInr(analytics.pendingPipelineInr)}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <span className="flex items-center gap-2 text-[#475569]">
-                      <span className="h-2 w-2 rounded-full bg-red-400" />
-                      Not Received
-                    </span>
-                    <span className="font-mono-tabular font-medium text-[#0F172A]">
-                      {analytics.rejectedOrdersCount}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 lg:col-span-7">
-                <div className="flex items-baseline justify-between gap-2">
-                  <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-                    Top Products
-                  </h2>
-                  <span className="text-xs text-[#64748B]">
-                    By confirmed revenue
-                  </span>
-                </div>
-
-                {analytics.topProducts.length === 0 ? (
-                  <p className="mt-4 text-xs text-[#64748B]">
-                    No confirmed orders yet.
-                  </p>
-                ) : (
-                  <div className="mt-3 divide-y divide-slate-100 text-sm">
-                    {analytics.topProducts.map((tp, idx) => (
-                      <div
-                        key={tp.productId}
-                        className="flex items-center justify-between gap-3 py-2.5"
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <span className="font-mono-tabular w-5 shrink-0 text-xs text-[#64748B]">
-                            {idx + 1}.
-                          </span>
-                          <span className="truncate font-medium text-[#0F172A]">
-                            {tp.title}
-                          </span>
-                        </span>
-                        <span className="font-mono-tabular shrink-0 text-xs text-[#64748B]">
-                          <strong className="font-semibold text-[#0F172A]">
-                            {formatInr(tp.revenueInr)}
-                          </strong>{" "}
-                          · {tp.unitsSold} sold
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Order Filter, Search & CSV Export */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <div className="flex w-full gap-1 overflow-x-auto rounded-xl bg-[#F5F5F7] p-1 sm:inline-flex sm:w-auto">
-                {(["ALL", "PENDING", "CONFIRMED", "SHIPPED", "REJECTED"] as const).map(
-                  (st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setOrderFilter(st)}
-                      className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                        orderFilter === st
-                          ? "bg-white text-[#0F172A] shadow-2xs"
-                          : "text-[#475569] hover:text-[#0F172A]"
-                      }`}
-                    >
-                      {st === "PENDING" && analytics.pendingOrdersCount > 0
-                        ? `Pending (${analytics.pendingOrdersCount})`
-                        : st.charAt(0) + st.slice(1).toLowerCase()}
-                    </button>
-                  )
-                )}
-              </div>
-
-              <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5">
-                <select
-                  aria-label="Filter orders by month"
-                  value={orderMonthFilter}
-                  onChange={(e) => setOrderMonthFilter(e.target.value)}
-                  className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
-                >
-                  <option value="ALL">All Months</option>
-                  {(availableOrderMonths.length > 0
-                    ? availableOrderMonths
-                    : [todayIstKey.slice(0, 7)]
-                  ).map((mk) => (
-                    <option key={mk} value={mk}>
-                      {formatIstMonthLabel(mk)}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 sm:max-w-xs">
-                  <FontAwesomeIcon
-                    icon={faMagnifyingGlass}
-                    className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
-                  />
-                  <input
-                    type="search"
-                    value={orderSearch}
-                    onChange={(e) => setOrderSearch(e.target.value)}
-                    placeholder="Search UTR, name, phone..."
-                    className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
-                  />
-                </div>
-
-                <a
-                  href="/api/seller/orders?format=csv"
-                  className="inline-flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-colors hover:bg-slate-50"
-                >
-                  <FontAwesomeIcon icon={faDownload} className="h-3.5 w-3.5" />
-                  <span>Export CSV</span>
-                </a>
-              </div>
-            </div>
-
-            {orderMonthFilter !== "ALL" && filteredOrders.length > 0 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#FAFAFC] px-4 py-2 text-xs text-[#475569]">
-                <span>
-                  Showing <strong className="text-[#0F172A]">{filteredOrders.length}</strong>{" "}
-                  {filteredOrders.length === 1 ? "order" : "orders"} in{" "}
-                  <strong className="text-[#0F172A]">
-                    {formatIstMonthLabel(orderMonthFilter)}
-                  </strong>
-                </span>
-                <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                  Confirmed: {formatInr(filteredConfirmedTotal)}
-                </span>
-              </div>
-            )}
-
-            {filteredOrders.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-10 text-center text-sm text-[#475569]">
-                No orders matching this filter yet.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {groupedOrdersByDate.map(([dateKey, dayOrders]) => {
-                  const dayConfirmed = dayOrders
-                    .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
-                    .reduce((sum, o) => sum + o.amountInr, 0);
+              <div className="grid grid-cols-5 gap-1 sm:gap-3">
+                {[
+                  { step: 1 as const, label: "Your profile", detail: "Owner details" },
+                  { step: 2 as const, label: "Studio setup", detail: "Name, URL & template" },
+                  { step: 3 as const, label: "Payments", detail: "UPI & storefront details" },
+                  { step: 4 as const, label: "Telegram", detail: "Order alerts & controls" },
+                  { step: 5 as const, label: "Launch", detail: "Go live" },
+                ].map((item) => {
+                  const isDone = onboardingStep > item.step;
+                  const isActive = onboardingStep === item.step;
+                  const isAvailable = item.step <= onboardingStep;
                   return (
-                    <section key={dateKey} className="space-y-2">
-                      <div className="flex items-center justify-between gap-2 px-1 text-xs">
-                        <h3 className="font-semibold text-[#0F172A]">
-                          {formatIstDayHeader(dateKey)}
-                        </h3>
-                        <span className="font-mono-tabular text-[#64748B]">
-                          {dayOrders.length} {dayOrders.length === 1 ? "order" : "orders"}
-                          {dayConfirmed > 0 ? ` · ${formatInr(dayConfirmed)}` : ""}
-                        </span>
-                      </div>
-                      <div className="divide-y divide-slate-200/80 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
-                        {dayOrders.map((order) => (
-                  <div
-                    key={order.id}
-                    className="flex flex-col justify-between gap-4 p-5 transition-colors hover:bg-[#FAFAFC] lg:flex-row lg:items-center"
-                  >
-                    <div className="min-w-0 space-y-1 text-sm">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono-tabular text-xs font-medium text-[#64748B]">
-                          #{order.id.slice(0, 8).toUpperCase()}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                            order.status === "CONFIRMED"
-                              ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20"
-                              : order.status === "SHIPPED"
-                                ? "bg-slate-900 text-white"
-                                : order.status === "PENDING"
-                                  ? "bg-amber-50 text-amber-800 ring-1 ring-amber-600/20"
-                                  : "bg-red-50 text-red-700 ring-1 ring-red-600/20"
-                          }`}
-                        >
-                          {order.status}
-                        </span>
-                        <span className="font-semibold text-[#0F172A]">
-                          {order.quantity && order.quantity > 1
-                            ? `${order.quantity}× `
-                            : ""}
-                          {order.productTitle}
-                          {order.selectedVariant ? (
-                            <span className="ml-1.5 rounded bg-[#F4F4F5] px-1.5 py-0.5 text-[11px] font-medium text-[#52525B]">
-                              {order.selectedVariant}
-                            </span>
-                          ) : null}
-                        </span>
-                        <span className="font-mono-tabular font-bold text-[#0F172A]">
-                          {formatInr(order.amountInr)}
-                        </span>
-                      </div>
-
-                      <p className="break-words text-xs text-[#475569]">
-                        UTR:{" "}
-                        <code className="font-mono-tabular font-semibold text-[#0F172A]">
-                          {order.utrNumber}
-                        </code>{" "}
-                        · Buyer: <strong>{order.buyerName}</strong> (
-                        {order.buyerPhone}, {order.buyerEmail})
-                      </p>
-
-                      {order.shippingAddress && (
-                        <p className="break-words text-xs text-[#475569]">
-                          Deliver to: {order.shippingAddress.line1},{" "}
-                          {order.shippingAddress.city},{" "}
-                          {order.shippingAddress.state} -{" "}
-                          <span className="font-mono-tabular font-medium text-[#0F172A]">
-                            {order.shippingAddress.pincode}
-                          </span>
-                        </p>
-                      )}
-
-                      <p className="font-mono-tabular text-[11px] text-[#64748B]">
-                        Submitted: {formatIstDateTime(order.createdAt)} IST
-                        {order.confirmedAt &&
-                          ` · Confirmed: ${formatIstDateTime(order.confirmedAt)} IST`}
-                        {order.shippedAt &&
-                          ` · Shipped: ${formatIstDateTime(order.shippedAt)} IST`}
-                      </p>
-
-                      {order.status === "SHIPPED" &&
-                        (order.trackingNumber || order.trackingUrl) && (
-                          <p className="text-xs text-[#334155]">
-                            {order.trackingNumber && (
-                              <>
-                                Tracking:{" "}
-                                <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                                  {order.trackingNumber}
-                                </span>
-                              </>
-                            )}
-                            {order.trackingUrl && (
-                              <a
-                                href={order.trackingUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="ml-2 font-medium text-[#0F172A] underline"
-                              >
-                                Track ↗
-                              </a>
-                            )}
-                          </p>
-                        )}
-
-                      {shippingOrderId === order.id && (
-                        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-[#FAFAFC] p-2.5">
-                          <input
-                            type="text"
-                            value={trackingNumberDraft}
-                            onChange={(e) => setTrackingNumberDraft(e.target.value)}
-                            placeholder="AWB / Tracking number"
-                            className="h-8 min-w-[140px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#0F172A]"
-                          />
-                          <input
-                            type="url"
-                            value={trackingUrlDraft}
-                            onChange={(e) => setTrackingUrlDraft(e.target.value)}
-                            placeholder="Tracking link (https://...)"
-                            className="h-8 min-w-[180px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#0F172A]"
-                          />
-                          <button
-                            type="button"
-                            disabled={processingOrderId === order.id}
-                            onClick={() =>
-                              handleVerifyOrder(order.id, "SHIPPED", {
-                                trackingNumber: trackingNumberDraft,
-                                trackingUrl: trackingUrlDraft,
-                              })
-                            }
-                            className="h-8 rounded-lg bg-[#111111] px-3 text-xs font-medium text-white hover:bg-[#27272A] disabled:opacity-50"
-                          >
-                            Save Shipped
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShippingOrderId(null);
-                              setTrackingNumberDraft("");
-                              setTrackingUrlDraft("");
-                            }}
-                            className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#52525B] hover:bg-slate-50"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {order.signedScreenshotUrl && (
-                        <a
-                          href={order.signedScreenshotUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E8E8ED]"
-                        >
-                          Screenshot
-                          <FontAwesomeIcon
-                            icon={faArrowUpRightFromSquare}
-                            className="h-3 w-3"
-                          />
-                        </a>
-                      )}
-
-                      {order.status === "PENDING" && (
-                        <>
-                          <button
-                            type="button"
-                            disabled={processingOrderId === order.id}
-                            onClick={() =>
-                              handleVerifyOrder(order.id, "CONFIRMED")
-                            }
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E1B5E] px-3.5 text-xs font-medium text-white transition-all hover:bg-[#161448] disabled:opacity-50"
-                          >
-                            <FontAwesomeIcon
-                              icon={faCircleCheck}
-                              className="h-3.5 w-3.5 text-emerald-400"
-                            />
-                            Confirm Payment
-                          </button>
-                          <button
-                            type="button"
-                            disabled={processingOrderId === order.id}
-                            onClick={() =>
-                              handleVerifyOrder(order.id, "REJECTED")
-                            }
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-800 transition-colors hover:bg-red-100 disabled:opacity-50"
-                          >
-                            <FontAwesomeIcon
-                              icon={faCircleXmark}
-                              className="h-3.5 w-3.5"
-                            />
-                            Not Received
-                          </button>
-                        </>
-                      )}
-
-                      {order.status === "CONFIRMED" &&
-                        (order.fulfillmentMode || order.productType) !== "PICKUP" &&
-                        shippingOrderId !== order.id && (
-                          <button
-                            type="button"
-                            disabled={processingOrderId === order.id}
-                            onClick={() => {
-                              setShippingOrderId(order.id);
-                              setTrackingNumberDraft(order.trackingNumber || "");
-                              setTrackingUrlDraft(order.trackingUrl || "");
-                            }}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#111111] px-3.5 text-xs font-medium text-white transition-colors hover:bg-[#27272A] disabled:opacity-50"
-                          >
-                            Mark Shipped
-                          </button>
-                        )}
-                    </div>
-                  </div>
-                        ))}
-                      </div>
-                    </section>
+                    <button
+                      key={item.step}
+                      type="button"
+                      disabled={!isAvailable}
+                      onClick={() => isAvailable && setOnboardingStep(item.step)}
+                      className={`group min-w-0 rounded-xl px-1 py-1.5 text-center transition-colors sm:px-2 ${isAvailable ? "cursor-pointer hover:bg-slate-50" : "cursor-default"}`}
+                    >
+                      <span className="flex items-center">
+                        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold transition-colors sm:h-8 sm:w-8 ${
+                        isDone ? "bg-emerald-600 text-white" : isActive ? "bg-[#0F172A] text-white ring-4 ring-[#0F172A]/10" : "border border-slate-300 bg-white text-[#475569]"
+                      }`}>{isDone ? <FontAwesomeIcon icon={faCheck} className="h-3 w-3" /> : item.step}</span>
+                        {item.step < 5 && <span className={`mx-1 h-px flex-1 sm:mx-2 ${isDone ? "bg-emerald-500" : "bg-slate-200"}`} />}
+                      </span>
+                      <span className={`mt-2 block truncate text-[10px] font-semibold sm:text-[11px] ${isActive ? "text-[#0F172A]" : isDone ? "text-emerald-700" : "text-[#475569]"}`}>{item.label}</span>
+                      {isActive && <span className="mt-0.5 hidden truncate text-[10px] text-[#475569] sm:block">{item.detail}</span>}
+                    </button>
                   );
                 })}
               </div>
-            )}
-          </div>
-        )}
-
-        {/* ===================================================================
-            TAB 2: PRODUCT CATALOG & INVENTORY
-            =================================================================== */}
-        {!onboardingMode && activeTab === "products" && (
-          <div className="py-8">
-            {productView === "form" ? (
-              <div className="mx-auto max-w-2xl space-y-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    resetProductForm();
-                    setProductView("list");
-                  }}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#475569] transition-colors hover:bg-slate-50 hover:text-[#0F172A]"
-                >
-                  ← Back to Products
-                </button>
-                <form
-                  onSubmit={handleSaveProduct}
-                  className="min-w-0 space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6"
-                >
-                  <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 pb-3">
-                    <div>
-                      <h2 className="font-display-brief text-lg font-bold text-[#0F172A]">
-                        {editingProductId ? "Edit Product" : "Add New Product"}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-[#64748B]">
-                        {editingProductId
-                          ? "Update details, price, or stock and save changes."
-                          : "Title, price, and photo are all you need to publish."}
-                      </p>
-                    </div>
-                  </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-                <div className="min-w-0 sm:col-span-2">
-                  <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                    Product Title <span className="text-red-500">*</span>
-                  </label>
-                  <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                    <FontAwesomeIcon
-                      icon={faTag}
-                      className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
-                    />
-                    <input
-                      type="text"
-                      required
-                      value={prodTitle}
-                      onChange={(e) => setProdTitle(e.target.value)}
-                      className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="min-w-0">
-                  <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                    Price (₹) <span className="text-red-500">*</span>
-                  </label>
-                  <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                    <FontAwesomeIcon
-                      icon={faIndianRupeeSign}
-                      className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
-                    />
-                    <input
-                      type="number"
-                      required
-                      min={1}
-                      value={prodPrice}
-                      onChange={(e) => setProdPrice(e.target.value)}
-                      className="font-mono-tabular min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                  Description <span className="text-red-500">*</span>
-                </label>
-                <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                  <FontAwesomeIcon
-                    icon={faAlignLeft}
-                    className="mt-1 h-3.5 w-3.5 shrink-0 text-[#64748B]"
-                  />
-                  <textarea
-                    rows={2}
-                    required
-                    value={prodDesc}
-                    onChange={(e) => setProdDesc(e.target.value)}
-                    className="min-w-0 flex-1 resize-none bg-transparent text-sm text-[#0F172A] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                  Delivery Option
-                </label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(
-                    [
-                      { id: "PHYSICAL", label: "Deliverable" },
-                      { id: "PICKUP", label: "Store Pickup" },
-                      { id: "BOTH", label: "Both" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setProdType(opt.id)}
-                      className={`h-10 rounded-xl border px-3 text-xs font-medium transition-all ${
-                        prodType === opt.id
-                          ? "border-[#0F172A] bg-[#0F172A] text-white"
-                          : "border-slate-200 bg-[#FAFAFC] text-[#475569] hover:border-slate-300 hover:text-[#0F172A]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {(prodType === "PICKUP" || prodType === "BOTH") && (
-                  <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-2 text-[11px] text-[#475569]">
-                    {shopLocation.trim() || shopMapUrl.trim() ? (
-                      <span className="flex min-w-0 items-center gap-1.5 truncate">
-                        <FontAwesomeIcon
-                          icon={faLocationDot}
-                          className="h-3 w-3 shrink-0 text-emerald-600"
-                        />
-                        <span className="truncate">
-                          Pickup spot:{" "}
-                          <strong className="text-[#0F172A]">
-                            {shopLocation.trim() || "Google Maps link set"}
-                          </strong>
-                        </span>
-                      </span>
-                    ) : (
-                      <span>
-                        Add your shop location so pickup buyers know where to come.
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowOptionalSettings(true);
-                        setActiveTab("settings");
-                      }}
-                      className="shrink-0 font-medium text-[#0F172A] underline"
-                    >
-                      {shopLocation.trim() || shopMapUrl.trim() ? "Edit" : "Set Location"}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                  Sizes / Variants{" "}
-                  <span className="font-normal text-[#94A3B8]">(optional)</span>
-                </label>
-                <input
-                  type="text"
-                  value={prodVariants}
-                  onChange={(e) => setProdVariants(e.target.value)}
-                  placeholder="S, M, L, XL"
-                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-[#0F172A] placeholder:text-[#94A3B8] transition-colors focus:border-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0F172A]/10"
-                />
-                <p className="mt-1 text-[11px] text-[#64748B]">
-                  Comma-separated options buyers can pick at checkout.
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#334155]">
-                  Stock Quantity{" "}
-                  <span className="font-normal text-[#94A3B8]">(optional)</span>
-                </label>
-                <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                  <FontAwesomeIcon
-                    icon={faLayerGroup}
-                    className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
-                  />
-                  <input
-                    type="number"
-                    min={0}
-                    max={100000}
-                    step={1}
-                    aria-label="Stock quantity (optional)"
-                    value={prodStockCount}
-                    onChange={(e) => setProdStockCount(e.target.value)}
-                    placeholder="Leave blank if unlimited"
-                    className="tabular-nums min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-[#334155]">
-                    Product Photos <span className="text-red-500">*</span>
-                  </label>
-                  <span className="tabular-nums text-[11px] font-medium text-[#64748B]">
-                    {prodImageUrls.length}/3
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2.5">
-                  {prodImageUrls.map((imgUrl, idx) => (
-                    <div
-                      key={`${imgUrl}-${idx}`}
-                      className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
-                    >
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={imgUrl}
-                        alt={`Product photo ${idx + 1}`}
-                        className="h-full w-full object-cover"
-                      />
-                      {idx === 0 && (
-                        <span className="absolute bottom-1 left-1 rounded bg-[#0F172A]/85 px-1 py-0.5 text-[9px] font-medium text-white">
-                          Cover
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        aria-label={`Remove photo ${idx + 1}`}
-                        onClick={() =>
-                          setProdImageUrls((prev) =>
-                            prev.filter((_, i) => i !== idx)
-                          )
-                        }
-                        className="absolute top-1 right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-white/95 text-[#0F172A] shadow-xs transition-colors hover:bg-red-50 hover:text-red-600"
-                      >
-                        <FontAwesomeIcon icon={faXmark} className="h-2.5 w-2.5" />
-                      </button>
-                    </div>
-                  ))}
-
-                  {prodImageUrls.length < 3 && (
-                    <label
-                      className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#0F172A] ${
-                        prodImageUrls.length === 0
-                          ? "h-11 w-full"
-                          : "h-16 min-w-[120px] flex-1"
-                      }`}
-                    >
-                      <FontAwesomeIcon
-                        icon={faCloudArrowUp}
-                        className="h-4 w-4 shrink-0 text-[#475569]"
-                      />
-                      <span className="truncate">
-                        {uploadingProdImg
-                          ? "Uploading..."
-                          : prodImageUrls.length === 0
-                            ? "Upload up to 3 photos"
-                            : `Add photo (${3 - prodImageUrls.length} left)`}
-                      </span>
-                      <input
-                        type="file"
-                        multiple
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handleProductImgUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-                </div>
-              </div>
-
-              {bannerMsg?.scope === "products" && (
-                <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                    bannerMsg.tone === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                      : "border-red-200 bg-red-50 text-red-900"
-                  }`}
-                >
-                  {bannerMsg.text}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={savingProduct || uploadingProdImg || prodImageUrls.length === 0}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
-              >
-                {savingProduct ? (
-                  <FontAwesomeIcon
-                    icon={faCircleNotch}
-                    className="h-4 w-4 animate-spin"
-                  />
-                ) : (
-                  <FontAwesomeIcon
-                    icon={editingProductId ? faFloppyDisk : faPlus}
-                    className="h-3.5 w-3.5"
-                  />
-                )}
-                {editingProductId ? "Save Product Changes" : "Publish Product"}
-              </button>
-                </form>
-              </div>
-            ) : (
-            <div className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#FAFAFC] px-5 py-3.5">
-                <div>
-                  <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-                    Product Catalog
-                  </h2>
-                  <p className="text-xs text-[#64748B]">
-                    {products.length} {products.length === 1 ? "item" : "items"} ·{" "}
-                    {initialSubscriberCount}{" "}
-                    {initialSubscriberCount === 1 ? "subscriber" : "subscribers"}
-                  </p>
-                </div>
-                <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-none">
-                  <div className="flex h-9 min-w-[180px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 sm:w-56 sm:flex-none">
-                    <FontAwesomeIcon
-                      icon={faMagnifyingGlass}
-                      className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
-                    />
-                    <input
-                      type="search"
-                      value={productSearch}
-                      onChange={(e) => setProductSearch(e.target.value)}
-                      placeholder="Search products..."
-                      aria-label="Search products"
-                      className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetProductForm();
-                      setProductView("form");
-                    }}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#111111] px-4 text-xs font-medium text-white transition-colors hover:bg-[#27272A]"
-                  >
-                    <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
-                    Add Product
-                  </button>
-                </div>
-              </div>
-
-              {products.length === 0 ? (
-                <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-10 text-center text-sm text-[#475569]">
-                  No products published yet.
-                </div>
-              ) : (() => {
-                const q = productSearch.trim().toLowerCase();
-                const visibleProducts = q
-                  ? products.filter(
-                      (p) =>
-                        p.title.toLowerCase().includes(q) ||
-                        p.description.toLowerCase().includes(q) ||
-                        String(p.priceInr).includes(q) ||
-                        (p.variants || []).some((v) => v.toLowerCase().includes(q))
-                    )
-                  : products;
-                if (visibleProducts.length === 0) {
-                  return (
-                    <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-8 text-center text-xs text-[#475569]">
-                      No products matching &ldquo;{productSearch.trim()}&rdquo;.
-                    </div>
-                  );
-                }
-                return visibleProducts.map((prod) => (
-                  <div
-                    key={prod.id}
-                    className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:flex-row sm:items-center"
-                  >
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <div className="relative h-14 w-14 shrink-0">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={prod.imageUrl}
-                          alt={prod.title}
-                          className="h-full w-full rounded-xl border border-slate-200/80 object-cover"
-                        />
-                        {prod.imageUrls && prod.imageUrls.length > 1 && (
-                          <span className="tabular-nums absolute right-1 bottom-1 rounded bg-[#0F172A]/85 px-1 py-0.5 text-[9px] font-semibold text-white">
-                            {prod.imageUrls.length}
-                          </span>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="font-display-brief truncate text-base font-bold text-[#0F172A]">
-                          {prod.title}
-                        </h3>
-                        <p className="font-mono-tabular mt-0.5 text-xs text-[#64748B]">
-                          <strong className="text-[#0F172A]">
-                            {formatInr(prod.priceInr)}
-                          </strong>{" "}
-                          ·{" "}
-                          {prod.productType === "PICKUP"
-                            ? "Store Pickup"
-                            : prod.productType === "BOTH"
-                              ? "Delivery or Pickup"
-                              : prod.productType === "DIGITAL"
-                                ? "Digital"
-                                : "Deliverable"}{" "}
-                          ·{" "}
-                          {prod.stockCount !== null
-                            ? `${prod.stockCount} left`
-                            : "Unlimited"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleProductStock(prod.id)}
-                        className={`h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition-colors ${
-                          prod.inStock
-                            ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/20 hover:bg-emerald-100"
-                            : "bg-[#F5F5F7] text-[#475569] hover:bg-[#E8E8ED]"
-                        }`}
-                      >
-                        {prod.inStock ? "In Stock" : "Sold Out"}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => startEditProduct(prod)}
-                        aria-label={`Edit ${prod.title}`}
-                        title="Edit product"
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:bg-slate-50 hover:text-[#0F172A]"
-                      >
-                        <FontAwesomeIcon icon={faPenToSquare} className="h-3.5 w-3.5" />
-                      </button>
-
-                      {confirmDeleteProdId === prod.id ? (
-                        <button
-                          type="button"
-                          disabled={deletingProdId === prod.id}
-                          onClick={() => handleDeleteProduct(prod.id)}
-                          className="h-9 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-                        >
-                          {deletingProdId === prod.id ? "Deleting..." : "Confirm?"}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteProdId(prod.id)}
-                          aria-label={`Delete ${prod.title}`}
-                          title="Delete product"
-                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <FontAwesomeIcon icon={faTrashCan} className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ));
-              })()}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* ===================================================================
-            TAB 3: BUYER Q&A DESK
-            =================================================================== */}
-        {!onboardingMode && activeTab === "qna" && (
-          <div className="space-y-4 py-8">
-            {qnaList.length === 0 ? (
-              <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-10 text-center text-sm text-[#475569]">
-                No buyer questions yet. Questions appear here and inside your Telegram Bot.
-              </div>
-            ) : (
-              qnaList.map((item) => (
-                <div
-                  key={item.id}
-                  className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#64748B]">
-                    <span>
-                      Product:{" "}
-                      <strong className="text-[#0F172A]">
-                        {item.productTitle}
-                      </strong>{" "}
-                      · Buyer: {item.buyerEmail}
-                    </span>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                        item.isPublic
-                          ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-600/20"
-                          : "bg-[#F5F5F7] text-[#475569]"
-                      }`}
-                    >
-                      {item.isPublic ? "Public on Storefront" : "Private"}
-                    </span>
-                  </div>
-
-                  <p className="font-display-brief text-lg font-bold text-[#0F172A]">
-                    Q: {item.question}
-                  </p>
-
-                  {item.answeredAt && editingQnaId !== item.id ? (
-                    <div className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200/80 bg-[#FAFAFC] px-4 py-3 sm:flex-row sm:items-center">
-                      <div className="min-w-0 space-y-1">
-                        <p className="text-sm text-[#0F172A]">
-                          <strong className="font-semibold">A:</strong> {item.answer}
-                        </p>
-                        <p className="text-[11px] text-[#64748B]">
-                          Answered {formatIstDateTime(item.answeredAt)} IST
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingQnaId(item.id);
-                          setReplyDrafts((prev) => ({
-                            ...prev,
-                            [item.id]: item.answer ?? "",
-                          }));
-                        }}
-                        className="h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#334155] hover:bg-slate-50 hover:text-[#0F172A]"
-                      >
-                        Edit Answer
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2.5 sm:flex-row">
-                      <input
-                        type="text"
-                        value={replyDrafts[item.id] ?? item.answer ?? ""}
-                        onChange={(e) =>
-                          setReplyDrafts({
-                            ...replyDrafts,
-                            [item.id]: e.target.value,
-                          })
-                        }
-                        placeholder="Type your answer..."
-                        className="flex-1 rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-[#0F172A] focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        disabled={savingQnaId === item.id}
-                        onClick={async () => {
-                          await handleSaveQnaAnswer(item.id, true);
-                          setEditingQnaId(null);
-                        }}
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-4 text-xs font-medium text-white transition-all hover:bg-[#1E293B]"
-                      >
-                        <FontAwesomeIcon icon={faPaperPlane} className="h-3.5 w-3.5" />
-                        {item.answeredAt ? "Update Answer" : "Email & Publish to FAQ"}
-                      </button>
-                      {item.answeredAt && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingQnaId(null)}
-                          className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#475569] hover:bg-slate-50"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        )}
-
-        {/* ===================================================================
-            GUIDED FIRST-TIME ONBOARDING STEPPER (1. Profile -> 2. Store -> 3. Telegram)
-            =================================================================== */}
-        {onboardingMode && onboardingStep <= 3 && (
-          <div className="mx-auto max-w-sm pt-6">
-            <div className="flex items-start justify-between">
-              {[
-                { step: 1 as const, label: "Profile", enabled: true },
-                { step: 2 as const, label: "Store", enabled: true },
-                { step: 3 as const, label: "Telegram", enabled: Boolean(profile) },
-              ].map((s, idx, arr) => {
-                const isDone = onboardingStep > s.step;
-                const isActive = onboardingStep === s.step;
-                return (
-                  <div
-                    key={s.step}
-                    className={`flex items-start ${idx < arr.length - 1 ? "flex-1" : ""}`}
-                  >
-                    <button
-                      type="button"
-                      disabled={!s.enabled}
-                      onClick={() => s.enabled && setOnboardingStep(s.step)}
-                      className={`group flex flex-col items-center gap-1.5 ${
-                        s.enabled ? "cursor-pointer" : "cursor-not-allowed"
-                      }`}
-                    >
-                      <span
-                        className={`flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold transition-all ${
-                          isActive
-                            ? "bg-[#0F172A] text-white ring-4 ring-[#0F172A]/10"
-                            : isDone
-                              ? "bg-emerald-600 text-white group-hover:bg-emerald-700"
-                              : s.enabled
-                                ? "border border-slate-300 bg-white text-[#475569] group-hover:border-[#0F172A] group-hover:text-[#0F172A]"
-                                : "border border-slate-200 bg-white text-[#94A3B8]"
-                        }`}
-                      >
-                        {isDone ? (
-                          <FontAwesomeIcon icon={faCheck} className="h-3 w-3" />
-                        ) : (
-                          s.step
-                        )}
-                      </span>
-                      <span
-                        className={`whitespace-nowrap text-[11px] font-medium transition-colors ${
-                          isActive
-                            ? "text-[#0F172A]"
-                            : isDone
-                              ? "text-emerald-700"
-                              : s.enabled
-                                ? "text-[#475569]"
-                                : "text-[#94A3B8]"
-                        }`}
-                      >
-                        {s.label}
-                      </span>
-                    </button>
-                    {idx < arr.length - 1 && (
-                      <div
-                        className={`mx-2 mt-4 h-0.5 flex-1 rounded-full transition-colors ${
-                          onboardingStep > s.step ? "bg-emerald-500" : "bg-slate-200"
-                        }`}
-                      />
-                    )}
-                  </div>
-                );
-              })}
             </div>
-            <p className="mt-2.5 text-center text-[11px] text-[#64748B]">
-              Step {onboardingStep} of 3
-            </p>
-          </div>
+          </aside>
         )}
 
-        {/* ===================================================================
-            DEDICATED TAB 1 / STEP 1: USER PROFILE
-            =================================================================== */}
         {((onboardingMode && onboardingStep === 1) ||
           (!onboardingMode && activeTab === "profile")) && (
-          <div className="mx-auto max-w-lg space-y-4 py-8">
-            <form
-              onSubmit={handleSaveUserProfile}
-              className="min-w-0 space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6"
-            >
-              <div className="flex items-center gap-3.5 border-b border-slate-200/70 pb-4">
-                {sellerPicture ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={sellerPicture}
-                    alt={userProfile.displayName || "Account"}
-                    referrerPolicy="no-referrer"
-                    className="h-12 w-12 shrink-0 rounded-full border border-slate-200 object-cover"
-                  />
-                ) : (
-                  <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#0F172A] text-base font-semibold text-white">
-                    {(userProfile.displayName || sellerEmail || "S")
-                      .charAt(0)
-                      .toUpperCase()}
-                  </span>
-                )}
-                <div className="min-w-0 flex-1">
-                  <h2 className="font-display-brief truncate text-lg font-bold text-[#0F172A]">
-                    User Profile
-                  </h2>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                    <span className="truncate text-xs text-[#64748B]">
-                      {userProfile.primaryEmail || sellerEmail}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
-                      <FontAwesomeIcon
-                        icon={faCircleCheck}
-                        className="h-2.5 w-2.5"
-                      />
-                      Google Account
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div className="min-w-0">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-[#334155]">
-                      Full Name <span className="text-red-500">*</span>
-                    </label>
-                    <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
-                      {profileName.length}/80
-                    </span>
-                  </div>
-                  <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                    <FontAwesomeIcon
-                      icon={faUser}
-                      className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
-                    />
-                    <input
-                      type="text"
-                      required
-                      minLength={2}
-                      maxLength={80}
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div className="min-w-0">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-[#334155]">
-                      Personal / Owner Mobile (Optional)
-                    </label>
-                    {profilePhone.length > 0 &&
-                      !INDIAN_PHONE_REGEX.test(profilePhone) && (
-                        <span className="text-[11px] font-medium text-amber-700">
-                          10 digits
-                        </span>
-                      )}
-                  </div>
-                  <div className="flex h-10 items-center overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                    <span className="tabular-nums flex h-full shrink-0 items-center gap-1.5 border-r border-slate-200/80 bg-[#F5F5F7] px-2.5 text-xs font-medium text-[#64748B]">
-                      <FontAwesomeIcon
-                        icon={faPhone}
-                        className="h-3 w-3 shrink-0"
-                      />
-                      +91
-                    </span>
-                    <input
-                      type="tel"
-                      inputMode="numeric"
-                      maxLength={10}
-                      value={profilePhone}
-                      onChange={(e) => {
-                        const digits = e.target.value.replace(/\D/g, "");
-                        setProfilePhone(
-                          digits.length > 10 ? digits.slice(-10) : digits
-                        );
-                      }}
-                      className="tabular-nums min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] focus:outline-none"
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] text-[#64748B]">
-                    Account owner details stay private and separate from your public storefront settings.
-                  </p>
-                </div>
-              </div>
-
-              {userProfileFeedback && (
-                <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                    userProfileFeedback.tone === "ok"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-                      : "border-red-200 bg-red-50 text-red-900"
-                  }`}
-                >
-                  {userProfileFeedback.text}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={savingUserProfile}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white shadow-xs transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
-              >
-                {savingUserProfile ? (
-                  <FontAwesomeIcon
-                    icon={faCircleNotch}
-                    className="h-4 w-4 animate-spin"
-                  />
-                ) : (
-                  <FontAwesomeIcon icon={faFloppyDisk} className="h-4 w-4" />
-                )}
-                {onboardingMode
-                  ? "Save & Next: Store Setup →"
-                  : "Save User Profile"}
-              </button>
-            </form>
-
-            {onboardingMode && onboardingStep === 1 && (
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setOnboardingStep(2)}
-                  className="text-xs font-medium text-[#64748B] hover:text-[#0F172A] hover:underline"
-                >
-                  Skip to Store Setup →
-                </button>
-              </div>
-            )}
-          </div>
+          <UserProfileSection
+            sellerEmail={sellerEmail}
+            sellerPicture={sellerPicture}
+            userProfile={userProfile}
+            profileName={profileName}
+            setProfileName={setProfileName}
+            profilePhone={profilePhone}
+            setProfilePhone={setProfilePhone}
+            userProfileFeedback={userProfileFeedback}
+            savingUserProfile={savingUserProfile}
+            handleSaveUserProfile={handleSaveUserProfile}
+            onboardingMode={onboardingMode}
+            onboardingStep={onboardingStep}
+            setOnboardingStep={setOnboardingStep}
+          />
         )}
 
         {/* ===================================================================
             STOREFRONT SETTINGS, DIRECT UPI & TELEGRAM BOT (Combined after setup; Step 2 & Step 3 in onboarding)
             =================================================================== */}
-        {((onboardingMode && (onboardingStep === 2 || onboardingStep === 3)) ||
+        {((onboardingMode && (onboardingStep === 2 || onboardingStep === 3 || onboardingStep === 4)) ||
           (!onboardingMode && activeTab === "settings")) && (
           <div
             className={
               onboardingMode
-                ? onboardingStep === 3
+                ? onboardingStep === 3 || onboardingStep === 4
                   ? "mx-auto max-w-lg space-y-5 py-8"
                   : "mx-auto max-w-lg py-6"
                 : "grid grid-cols-1 gap-6 py-8 lg:grid-cols-12 lg:gap-8"
             }
           >
-            {(!onboardingMode || onboardingStep === 2) && (
+            {(!onboardingMode || onboardingStep === 2 || onboardingStep === 3) && (
             <form
               onSubmit={handleSaveProfile}
               className={`min-w-0 space-y-5 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 ${
                 onboardingMode ? "" : "lg:col-span-7"
               }`}
             >
-              <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 pb-3.5">
+              <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 pb-4">
                 <div>
                   <h2 className="font-display-brief text-lg font-bold text-[#0F172A] sm:text-xl">
                     {onboardingMode
-                      ? "Create Your Store & UPI"
+                      ? onboardingStep === 2
+                        ? "Set Up Your Studio"
+                        : "Connect Payments & Details"
                       : "Storefront & Direct UPI Settings"}
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#64748B]">
-                    Required to publish your store. Add optional details anytime.
+                  <p className="mt-0.5 text-xs text-[#475569]">
+                    {onboardingMode
+                      ? "Required to publish your store. Add optional details anytime."
+                      : "Manage your public storefront identity, direct UPI checkout, and theme."}
                   </p>
                 </div>
-                <span className="shrink-0 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-[#475569]">
-                  {isLoginEmailMatch && !showAlternateEmail ? "5 required" : "6 required"}
-                </span>
+                {onboardingMode ? (
+                  <span className="shrink-0 rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-1 text-[11px] font-medium text-[#334155]">
+                    Step {onboardingStep} of 5
+                  </span>
+                ) : profile ? (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Store Live
+                  </span>
+                ) : (
+                  <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800">
+                    Draft
+                  </span>
+                )}
               </div>
 
               {/* Section 1: Required to Go Live */}
               <div className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="min-w-0">
-                    <label className="mb-1.5 block text-xs font-medium text-[#334155]">
+                    <label className="mb-1.5 block text-xs font-semibold text-[#1E293B]">
                       Business Name <span className="text-red-500">*</span>
                     </label>
                     <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                       <FontAwesomeIcon
                         icon={faBriefcase}
-                        className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                        className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                       />
                       <input
                         type="text"
@@ -3246,6 +2116,7 @@ export function DashboardClient({
                         minLength={2}
                         maxLength={80}
                         value={businessName}
+                        placeholder="e.g. Kora Clay Studio"
                         onChange={(e) => {
                           const nextName = e.target.value;
                           setBusinessName(nextName);
@@ -3259,28 +2130,28 @@ export function DashboardClient({
                             );
                           }
                         }}
-                        className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div className="min-w-0">
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-[#334155]">
+                      <label className="text-xs font-semibold text-[#1E293B]">
                         Storefront URL <span className="text-red-500">*</span>
                       </label>
                       {slugCheck.state === "checking" && (
-                        <span className="text-[11px] text-[#64748B]">
+                        <span className="text-[11px] font-medium text-[#475569]">
                           Checking...
                         </span>
                       )}
                       {slugCheck.state === "available" && (
-                        <span className="text-[11px] font-medium text-emerald-700">
+                        <span className="text-[11px] font-semibold text-emerald-700">
                           ✓ {slugCheck.message || "Available"}
                         </span>
                       )}
                       {slugCheck.state === "taken" && (
-                        <span className="text-[11px] font-medium text-red-600">
+                        <span className="text-[11px] font-semibold text-red-600">
                           Unavailable
                         </span>
                       )}
@@ -3292,7 +2163,7 @@ export function DashboardClient({
                           : "border-slate-200 focus-within:border-[#0F172A] focus-within:ring-[#0F172A]/10"
                       }`}
                     >
-                      <span className="flex h-full shrink-0 items-center border-r border-slate-200/80 bg-[#F5F5F7] px-2.5 text-xs font-medium text-[#64748B]">
+                      <span className="flex h-full shrink-0 items-center border-r border-slate-200 bg-[#F1F5F9] px-2.5 text-xs font-medium text-[#334155]">
                         /gloombook/
                       </span>
                       <input
@@ -3301,6 +2172,7 @@ export function DashboardClient({
                         minLength={3}
                         maxLength={40}
                         value={slug}
+                        placeholder="your-store"
                         onChange={(e) => {
                           setSlugTouched(true);
                           setSlug(
@@ -3312,176 +2184,187 @@ export function DashboardClient({
                         onBlur={() =>
                           setSlug((prev) => prev.replace(/^-+|-+$/g, ""))
                         }
-                        className="min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] focus:outline-none"
+                        className="min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
                     {slugCheck.state === "taken" && slugCheck.message && (
-                      <p className="mt-1 truncate text-[11px] text-red-600">
+                      <p className="mt-1 truncate text-[11px] font-medium text-red-600">
                         {slugCheck.message}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div
-                  className={`grid grid-cols-1 gap-4 ${
-                    isLoginEmailMatch && !showAlternateEmail
-                      ? ""
-                      : "sm:grid-cols-2"
-                  }`}
-                >
-                  {!(isLoginEmailMatch && !showAlternateEmail) && (
-                    <div className="min-w-0">
-                      <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-medium text-[#334155]">
-                          Contact Email <span className="text-red-500">*</span>
-                        </label>
-                        {isLoginEmailMatch ? (
-                          <button
-                            type="button"
-                            onClick={() => setShowAlternateEmail(false)}
-                            className="text-[11px] text-[#64748B] hover:text-[#0F172A] hover:underline"
-                          >
-                            Keep default
-                          </button>
-                        ) : isContactEmailAuthenticated ? (
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-medium text-emerald-700">
-                              ✓ Verified
-                            </span>
-                            {normalizedLoginEmail && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setContactEmail(normalizedLoginEmail);
-                                  setShowAlternateEmail(false);
-                                  setEmailOtpOpen(false);
-                                  setEmailOtpFeedback(null);
-                                }}
-                                className="text-[11px] text-[#64748B] hover:text-[#0F172A] hover:underline"
-                              >
-                                Use Google
-                              </button>
-                            )}
-                          </div>
-                        ) : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
-                            contactEmail.trim()
-                          ) ? (
-                          <div className="flex items-center gap-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="min-w-0">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-[#1E293B]">
+                        Contact Email <span className="text-red-500">*</span>
+                      </label>
+                      {isLoginEmailMatch && !showAlternateEmail ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowAlternateEmail(true)}
+                          className="text-[11px] font-medium text-[#334155] underline decoration-slate-300 underline-offset-2 hover:text-[#0F172A]"
+                        >
+                          Change email
+                        </button>
+                      ) : isLoginEmailMatch ? (
+                        <button
+                          type="button"
+                          onClick={() => setShowAlternateEmail(false)}
+                          className="text-[11px] font-medium text-[#334155] hover:text-[#0F172A] hover:underline"
+                        >
+                          Keep default
+                        </button>
+                      ) : isContactEmailAuthenticated ? (
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] font-semibold text-emerald-700">
+                            ✓ Verified
+                          </span>
+                          {normalizedLoginEmail && (
                             <button
                               type="button"
-                              onClick={handleSendEmailOtp}
-                              disabled={sendingEmailOtp}
-                              className="text-[11px] font-medium text-[#0F172A] underline hover:opacity-75 disabled:opacity-50"
+                              onClick={() => {
+                                setContactEmail(normalizedLoginEmail);
+                                setShowAlternateEmail(false);
+                                setEmailOtpOpen(false);
+                                setEmailOtpFeedback(null);
+                              }}
+                              className="text-[11px] font-medium text-[#475569] hover:text-[#0F172A] hover:underline"
                             >
-                              {sendingEmailOtp ? "Sending..." : "Verify OTP"}
+                              Use Google
                             </button>
-                            {normalizedLoginEmail && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setContactEmail(normalizedLoginEmail);
-                                  setShowAlternateEmail(false);
-                                  setEmailOtpOpen(false);
-                                  setEmailOtpFeedback(null);
-                                }}
-                                className="text-[11px] text-[#64748B] hover:text-[#0F172A] hover:underline"
-                              >
-                                Cancel
-                              </button>
-                            )}
-                          </div>
-                        ) : null}
+                          )}
+                        </div>
+                      ) : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+                          contactEmail.trim()
+                        ) ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleSendEmailOtp}
+                            disabled={sendingEmailOtp}
+                            className="text-[11px] font-semibold text-[#0F172A] underline hover:opacity-75 disabled:opacity-50"
+                          >
+                            {sendingEmailOtp ? "Sending..." : "Verify OTP"}
+                          </button>
+                          {normalizedLoginEmail && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setContactEmail(normalizedLoginEmail);
+                                setShowAlternateEmail(false);
+                                setEmailOtpOpen(false);
+                                setEmailOtpFeedback(null);
+                              }}
+                              className="text-[11px] font-medium text-[#475569] hover:text-[#0F172A] hover:underline"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                    {isLoginEmailMatch && !showAlternateEmail ? (
+                      <div className="flex h-10 items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3">
+                        <span className="flex min-w-0 items-center gap-2 text-sm text-[#0F172A]">
+                          <FontAwesomeIcon
+                            icon={faEnvelope}
+                            className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                          />
+                          <span className="truncate">{contactEmail}</span>
+                        </span>
+                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                          Google
+                        </span>
                       </div>
+                    ) : (
                       <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                         <FontAwesomeIcon
                           icon={faEnvelope}
-                          className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                         />
                         <input
                           type="email"
                           required
                           maxLength={160}
                           value={contactEmail}
+                          placeholder="store@example.com"
                           onChange={(e) => {
                             setContactEmail(e.target.value);
                             setEmailOtpOpen(false);
                             setEmailOtpFeedback(null);
                           }}
-                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                         />
                       </div>
-                      {emailOtpOpen && (
-                        <div className="mt-2 flex items-center gap-1.5">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={6}
-                            value={emailOtpCode}
-                            onChange={(e) =>
-                              setEmailOtpCode(
-                                e.target.value.replace(/\D/g, "").slice(0, 6)
-                              )
-                            }
-                            placeholder="6-digit OTP"
-                            className="tabular-nums h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#0F172A] focus:border-[#0F172A] focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleVerifyEmailOtp}
-                            disabled={verifyingEmailOtp}
-                            className="h-8 shrink-0 rounded-lg bg-[#0F172A] px-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
-                          >
-                            {verifyingEmailOtp ? "..." : "Confirm"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEmailOtpOpen(false)}
-                            className="h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-[#64748B] hover:text-[#0F172A]"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      )}
-                      {emailOtpFeedback && (
-                        <p
-                          className={`mt-1 text-[11px] ${
-                            emailOtpFeedback.tone === "ok"
-                              ? "text-emerald-700"
-                              : "text-red-600"
-                          }`}
+                    )}
+                    {emailOtpOpen && (
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          value={emailOtpCode}
+                          onChange={(e) =>
+                            setEmailOtpCode(
+                              e.target.value.replace(/\D/g, "").slice(0, 6)
+                            )
+                          }
+                          placeholder="6-digit OTP"
+                          className="tabular-nums h-8 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#0F172A] placeholder:text-slate-400 focus:border-[#0F172A] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleVerifyEmailOtp}
+                          disabled={verifyingEmailOtp}
+                          className="h-8 shrink-0 rounded-lg bg-[#0F172A] px-2.5 text-xs font-medium text-white hover:bg-[#1E293B] disabled:opacity-50"
                         >
-                          {emailOtpFeedback.text}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                          {verifyingEmailOtp ? "..." : "Confirm"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEmailOtpOpen(false)}
+                          className="h-8 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-xs text-[#475569] hover:text-[#0F172A]"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
+                    {emailOtpFeedback && (
+                      <p
+                        className={`mt-1 text-[11px] font-medium ${
+                          emailOtpFeedback.tone === "ok"
+                            ? "text-emerald-700"
+                            : "text-red-600"
+                        }`}
+                      >
+                        {emailOtpFeedback.text}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-[11px] text-[#475569]">
+                      Shown publicly on your storefront for customer support.
+                    </p>
+                  </div>
 
                   <div className="min-w-0">
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-[#334155]">
+                      <label className="text-xs font-semibold text-[#1E293B]">
                         Phone Number <span className="text-red-500">*</span>
                       </label>
                       {contactPhone.length > 0 &&
-                      !INDIAN_PHONE_REGEX.test(contactPhone) ? (
-                        <span className="text-[11px] font-medium text-amber-700">
-                          10 digits
-                        </span>
-                      ) : isLoginEmailMatch && !showAlternateEmail ? (
-                        <button
-                          type="button"
-                          onClick={() => setShowAlternateEmail(true)}
-                          className="text-[11px] text-[#64748B] hover:text-[#0F172A] hover:underline"
-                        >
-                          Use different store email
-                        </button>
-                      ) : null}
+                        !INDIAN_PHONE_REGEX.test(contactPhone) && (
+                          <span className="text-[11px] font-semibold text-amber-700">
+                            10 digits required
+                          </span>
+                        )}
                     </div>
                     <div className="flex h-10 items-center overflow-hidden rounded-xl border border-slate-200 bg-white transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
-                      <span className="tabular-nums flex h-full shrink-0 items-center gap-1.5 border-r border-slate-200/80 bg-[#F5F5F7] px-2.5 text-xs font-medium text-[#64748B]">
+                      <span className="tabular-nums flex h-full shrink-0 items-center gap-1.5 border-r border-slate-200 bg-[#F1F5F9] px-2.5 text-xs font-medium text-[#334155]">
                         <FontAwesomeIcon
                           icon={faPhone}
-                          className="h-3 w-3 shrink-0"
+                          className="h-3 w-3 shrink-0 text-[#475569]"
                         />
                         +91
                       </span>
@@ -3491,45 +2374,42 @@ export function DashboardClient({
                         required
                         maxLength={10}
                         value={contactPhone}
+                        placeholder="9876543210"
                         onChange={(e) => {
                           const digits = e.target.value.replace(/\D/g, "");
                           setContactPhone(
                             digits.length > 10 ? digits.slice(-10) : digits
                           );
                         }}
-                        className="tabular-nums min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] focus:outline-none"
+                        className="tabular-nums min-w-0 flex-1 bg-transparent px-3 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                       />
                     </div>
-                    <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[11px] text-[#64748B]">
+                    <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[11px] text-[#475569]">
                       <input
                         type="checkbox"
                         checked={showPhonePublicly}
                         onChange={(e) => setShowPhonePublicly(e.target.checked)}
                         className="h-3.5 w-3.5 rounded border-slate-300 accent-[#0F172A]"
                       />
-                      <span>
-                        Show phone number to customers{" "}
-                        <span className="text-[#94A3B8]">
-                          (email stays visible)
-                        </span>
-                      </span>
+                      <span>Show phone number to customers</span>
                     </label>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <p className="text-[11px] text-[#64748B]">
-                    Payment — provide a <strong className="font-medium text-[#334155]">UPI ID</strong>, a <strong className="font-medium text-[#334155]">UPI QR image</strong>, or both.
+                {(!onboardingMode || onboardingStep >= 3) && (
+                <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4">
+                  <p className="text-xs text-[#334155]">
+                    <strong className="font-semibold text-[#0F172A]">Direct UPI Payment</strong> — provide a UPI ID, a UPI QR image, or both.
                   </p>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <div className="min-w-0">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-medium text-[#334155]">
-                          Direct UPI ID <span className="text-[#94A3B8]">(or QR)</span>
+                        <label className="text-xs font-semibold text-[#1E293B]">
+                          Direct UPI ID <span className="font-normal text-[#475569]">(or QR)</span>
                         </label>
                         {upiId.trim().length > 0 && (
                           <span
-                            className={`text-[11px] font-medium ${
+                            className={`text-[11px] font-semibold ${
                               isValidUpiId(upiId)
                                 ? "text-emerald-700"
                                 : "text-amber-700"
@@ -3542,14 +2422,14 @@ export function DashboardClient({
                       <div className="flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                         <FontAwesomeIcon
                           icon={faWallet}
-                          className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                         />
                         <input
                           type="text"
                           value={upiId}
                           onChange={(e) => setUpiId(e.target.value)}
                           placeholder="name@paytm / @okaxis"
-                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                         />
                         {upiId.trim().length > 0 && !upiId.includes("@") && (
                           <div className="flex shrink-0 items-center gap-1">
@@ -3558,7 +2438,7 @@ export function DashboardClient({
                                 key={handle}
                                 type="button"
                                 onClick={() => setUpiId(`${upiId.trim()}${handle}`)}
-                                className="rounded-md bg-[#F5F5F7] px-1.5 py-0.5 text-[11px] font-medium text-[#334155] transition-colors hover:bg-[#0F172A] hover:text-white"
+                                className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 text-[11px] font-medium text-[#1E293B] transition-colors hover:bg-[#0F172A] hover:text-white"
                               >
                                 {handle}
                               </button>
@@ -3570,18 +2450,18 @@ export function DashboardClient({
 
                     <div className="min-w-0">
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-medium text-[#334155]">
-                          UPI QR Image <span className="text-[#94A3B8]">(or ID)</span>
+                        <label className="text-xs font-semibold text-[#1E293B]">
+                          UPI QR Image <span className="font-normal text-[#475569]">(or ID)</span>
                         </label>
                       {qrVerifiedUpi && (
-                        <span className="truncate text-[11px] font-medium text-emerald-700">
+                        <span className="truncate text-[11px] font-semibold text-emerald-700">
                           ✓ QR verified
                         </span>
                       )}
                     </div>
                     <div className="flex items-center gap-2.5">
                       {upiQrUrl && (
-                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-[#FAFAFC] p-0.5">
+                        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-0.5">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={upiQrUrl}
@@ -3590,10 +2470,10 @@ export function DashboardClient({
                           />
                         </div>
                       )}
-                      <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-3 text-[13px] font-medium text-[#0F172A] transition-colors hover:border-[#0F172A]">
+                      <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 text-[13px] font-medium text-[#0F172A] transition-colors hover:border-[#0F172A] hover:bg-slate-50">
                         <FontAwesomeIcon
                           icon={faQrcode}
-                          className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#334155]"
                         />
                         <span className="truncate">
                           {uploadingQr
@@ -3613,25 +2493,87 @@ export function DashboardClient({
                   </div>
                 </div>
                 </div>
-              </div>
+                )}
+                </div>
 
-              {/* Section 2: Optional Storefront Details (Collapsible) */}
-              <div className="rounded-xl border border-slate-200/80 bg-[#FAFAFC]">
+              {(!onboardingMode || onboardingStep === 2) && (
+              <>
+              {/* Section 2: Storefront Template */}
+              <section className="overflow-hidden rounded-xl border border-slate-200/90 bg-[#F8FAFC] p-4">
+                <div className="mb-3 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#0F172A]">Choose a storefront template</p>
+                    <p className="mt-0.5 text-[11px] text-[#475569]">Pick the visual direction customers will see on your public store.</p>
+                  </div>
+                  <span className="shrink-0 rounded-full bg-[#0F172A] px-2.5 py-1 text-[10px] font-semibold text-white">
+                    {STOREFRONT_TEMPLATE_OPTIONS.find((item) => item.id === storefrontTemplate)?.name}
+                  </span>
+                </div>
+                <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:thin]">
+                  {STOREFRONT_TEMPLATE_OPTIONS.map((template) => {
+                    const selected = storefrontTemplate === template.id;
+                    return (
+                      <button
+                        key={template.id}
+                        type="button"
+                        onClick={() => setStorefrontTemplate(template.id)}
+                        className={`group relative w-[250px] shrink-0 snap-start overflow-hidden rounded-xl border p-2.5 text-left transition-all sm:w-[270px] ${
+                          selected
+                            ? "border-[#0F172A] bg-white shadow-sm ring-2 ring-[#0F172A]/15"
+                            : "border-slate-200 bg-white hover:border-slate-400 hover:shadow-xs"
+                        }`}
+                      >
+                        <div className={`relative mb-2.5 h-[132px] overflow-hidden rounded-lg border ${template.previewClass}`}>
+                          {/* A storefront-like thumbnail: photographic product hero with page chrome. */}
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={template.previewImage} alt={`${template.name} storefront preview`} loading="lazy" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-105" />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-black/25" />
+                          <div className="absolute inset-x-0 top-0 flex h-7 items-center justify-between border-b border-white/20 bg-black/25 px-2.5 text-white backdrop-blur-[2px]">
+                            <span className="text-[9px] font-semibold tracking-wide">{template.name.toUpperCase()}</span>
+                            <span className="flex gap-1"><i className="h-1 w-1 rounded-full bg-white/80" /><i className="h-1 w-1 rounded-full bg-white/60" /><i className="h-1 w-1 rounded-full bg-white/40" /></span>
+                          </div>
+                          <div className="absolute inset-x-2.5 bottom-2.5 flex items-end justify-between gap-2 text-white">
+                            <span className="max-w-[165px] text-left text-xs font-semibold leading-snug drop-shadow">{template.mood}</span>
+                            <span className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[8px] font-bold text-slate-900">SHOP</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#0F172A]">{template.name}</span>
+                          {selected && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                              <FontAwesomeIcon icon={faCheck} className="h-2.5 w-2.5" />
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#475569]">{template.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+              </>
+              )}
+
+              {(!onboardingMode || onboardingStep >= 3) && (
+              <>
+              {/* Section 3: Optional Storefront Details (Collapsible) */}
+              <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-[#F8FAFC]">
                 <button
                   type="button"
                   onClick={() => setShowOptionalSettings((prev) => !prev)}
-                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-100/60"
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-100/80"
                 >
                   <div className="min-w-0">
                     <p className="text-xs font-semibold text-[#0F172A]">
                       Optional Storefront Details
                     </p>
-                    <p className="truncate text-[11px] text-[#64748B]">
+                    <p className="truncate text-[11px] text-[#475569]">
                       Brand logo, bio, shipping note, stall location, and social links
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    <span className="font-mono-tabular rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-[#475569]">
+                    <span className="font-mono-tabular rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-[#334155]">
                       {[
                         logoUrl,
                         bio,
@@ -3645,7 +2587,7 @@ export function DashboardClient({
                     </span>
                     <FontAwesomeIcon
                       icon={faChevronDown}
-                      className={`h-3 w-3 text-[#475569] transition-transform duration-200 ${
+                      className={`h-3 w-3 text-[#334155] transition-transform duration-200 ${
                         showOptionalSettings ? "rotate-180" : ""
                       }`}
                     />
@@ -3655,7 +2597,7 @@ export function DashboardClient({
                 {showOptionalSettings && (
                   <div className="space-y-4 border-t border-slate-200/80 bg-white p-4">
                     <div>
-                      <label className="mb-1.5 block text-xs font-medium text-[#334155]">
+                      <label className="mb-1.5 block text-xs font-semibold text-[#1E293B]">
                         Store Brand Logo
                       </label>
                       <div className="flex flex-wrap items-center gap-2.5">
@@ -3669,10 +2611,10 @@ export function DashboardClient({
                             />
                           </div>
                         )}
-                        <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-3 text-[13px] font-medium text-[#0F172A] transition-colors hover:border-[#0F172A]">
+                        <label className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#F8FAFC] px-3 text-[13px] font-medium text-[#0F172A] transition-colors hover:border-[#0F172A] hover:bg-slate-50">
                           <FontAwesomeIcon
                             icon={faCloudArrowUp}
-                            className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                            className="h-3.5 w-3.5 shrink-0 text-[#334155]"
                           />
                           <span className="truncate">
                             {uploadingLogo
@@ -3692,7 +2634,7 @@ export function DashboardClient({
                           <button
                             type="button"
                             onClick={() => setLogoUrl("")}
-                            className="h-10 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#475569] hover:bg-slate-50 hover:text-[#0F172A]"
+                            className="h-10 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#334155] hover:bg-slate-50 hover:text-[#0F172A]"
                           >
                             Remove
                           </button>
@@ -3702,55 +2644,57 @@ export function DashboardClient({
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-medium text-[#334155]">
+                        <label className="text-xs font-semibold text-[#1E293B]">
                           Bio
                         </label>
-                        <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                        <span className="font-mono-tabular text-[11px] text-[#475569]">
                           {bio.length}/500
                         </span>
                       </div>
-                      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                         <FontAwesomeIcon
                           icon={faLeaf}
-                          className="mt-1 h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                          className="mt-1 h-3.5 w-3.5 shrink-0 text-[#475569]"
                         />
                         <textarea
                           rows={2}
                           maxLength={500}
                           value={bio}
+                          placeholder="Tell buyers what you craft, curate, or sell..."
                           onChange={(e) => setBio(e.target.value)}
-                          className="min-w-0 flex-1 resize-none bg-transparent text-sm text-[#0F172A] focus:outline-none"
+                          className="min-w-0 flex-1 resize-none bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                         />
                       </div>
                     </div>
 
                     <div>
                       <div className="mb-1.5 flex items-center justify-between gap-2">
-                        <label className="text-xs font-medium text-[#334155]">
+                        <label className="text-xs font-semibold text-[#1E293B]">
                           Shipping / Dispatch Note
                         </label>
-                        <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                        <span className="font-mono-tabular text-[11px] text-[#475569]">
                           {goals.length}/300
                         </span>
                       </div>
-                      <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                      <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                         <FontAwesomeIcon
                           icon={faTruckFast}
-                          className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                          className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                         />
                         <input
                           type="text"
                           maxLength={300}
                           value={goals}
+                          placeholder="e.g. Ships within 24–48 hrs across India"
                           onChange={(e) => setGoals(e.target.value)}
-                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                         />
                       </div>
                     </div>
 
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-[#334155]">
+                        <span className="text-xs font-semibold text-[#1E293B]">
                           Store / Stall Location
                         </span>
                         <button
@@ -3814,36 +2758,37 @@ export function DashboardClient({
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div className="min-w-0">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-medium text-[#334155]">
+                            <label className="text-xs font-semibold text-[#1E293B]">
                               Shop / Stall Address
                             </label>
-                            <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+                            <span className="font-mono-tabular text-[11px] text-[#475569]">
                               {shopLocation.length}/220
                             </span>
                           </div>
-                          <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                          <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                             <FontAwesomeIcon
                               icon={faLocationDot}
-                              className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                              className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                             />
                             <input
                               type="text"
                               maxLength={220}
                               value={shopLocation}
+                              placeholder="Indiranagar, Bengaluru"
                               onChange={(e) => setShopLocation(e.target.value)}
-                              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] focus:outline-none"
+                              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                             />
                           </div>
                         </div>
 
                         <div className="min-w-0">
                           <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-medium text-[#334155]">
+                            <label className="text-xs font-semibold text-[#1E293B]">
                               Google Maps Link
                             </label>
                             {shopMapUrl.trim() && (
                               <span
-                                className={`text-[11px] font-medium ${
+                                className={`text-[11px] font-semibold ${
                                   isValidGoogleMapsUrl(shopMapUrl)
                                     ? "text-emerald-700"
                                     : "text-red-600"
@@ -3856,7 +2801,7 @@ export function DashboardClient({
                             )}
                           </div>
                           <div
-                            className={`flex items-center gap-2.5 rounded-xl border bg-white px-3 py-2 transition-colors focus-within:ring-2 ${
+                            className={`flex h-10 items-center gap-2.5 rounded-xl border bg-white px-3 transition-colors focus-within:ring-2 ${
                               shopMapUrl.trim() && !isValidGoogleMapsUrl(shopMapUrl)
                                 ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/15"
                                 : "border-slate-200 focus-within:border-[#0F172A] focus-within:ring-[#0F172A]/10"
@@ -3864,7 +2809,7 @@ export function DashboardClient({
                           >
                             <FontAwesomeIcon
                               icon={faLink}
-                              className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                              className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                             />
                             <input
                               type="url"
@@ -3872,7 +2817,7 @@ export function DashboardClient({
                               value={shopMapUrl}
                               onChange={(e) => setShopMapUrl(e.target.value)}
                               placeholder="https://maps.app.goo.gl/..."
-                              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                             />
                           </div>
                         </div>
@@ -3882,19 +2827,19 @@ export function DashboardClient({
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       <div className="min-w-0">
                         <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <label className="text-xs font-medium text-[#334155]">
+                          <label className="text-xs font-semibold text-[#1E293B]">
                             Instagram URL / Handle
                           </label>
                           {instagram.trim() && !isValidInstagramInput(instagram) && (
-                            <span className="text-[11px] font-medium text-red-600">
+                            <span className="text-[11px] font-semibold text-red-600">
                               Invalid handle/URL
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                           <FontAwesomeIcon
                             icon={faInstagram}
-                            className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                            className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                           />
                           <input
                             type="text"
@@ -3902,26 +2847,26 @@ export function DashboardClient({
                             value={instagram}
                             onChange={(e) => setInstagram(e.target.value)}
                             placeholder="@yourstore or instagram.com/..."
-                            className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                            className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                           />
                         </div>
                       </div>
 
                       <div className="min-w-0">
                         <div className="mb-1.5 flex items-center justify-between gap-2">
-                          <label className="text-xs font-medium text-[#334155]">
+                          <label className="text-xs font-semibold text-[#1E293B]">
                             Website / Portfolio
                           </label>
                           {website.trim() && !isValidHttpUrl(website) && (
-                            <span className="text-[11px] font-medium text-red-600">
+                            <span className="text-[11px] font-semibold text-red-600">
                               Start with https://
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
+                        <div className="flex h-10 items-center gap-2.5 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10">
                           <FontAwesomeIcon
                             icon={faGlobe}
-                            className="h-3.5 w-3.5 shrink-0 text-[#64748B]"
+                            className="h-3.5 w-3.5 shrink-0 text-[#475569]"
                           />
                           <input
                             type="url"
@@ -3929,7 +2874,7 @@ export function DashboardClient({
                             value={website}
                             onChange={(e) => setWebsite(e.target.value)}
                             placeholder="https://..."
-                            className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+                            className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
                           />
                         </div>
                       </div>
@@ -3941,14 +2886,14 @@ export function DashboardClient({
                 {/* Default Delivery Type Toggle */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-[#334155]">
+                    <label className="text-xs font-semibold text-[#1E293B]">
                       Default Delivery Type
                     </label>
-                    <span className="text-[11px] text-[#64748B]">
+                    <span className="text-[11px] text-[#475569]">
                       Pre-selected for new products
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-[#F5F5F7] p-1">
+                  <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200/80 bg-[#F1F5F9] p-1">
                     {[
                       {
                         value: "PHYSICAL" as const,
@@ -3980,8 +2925,8 @@ export function DashboardClient({
                         }}
                         className={`h-9 rounded-lg px-2 text-xs font-medium transition-all ${
                           defaultDeliveryType === opt.value
-                            ? "bg-white text-[#0F172A] shadow-xs"
-                            : "text-[#64748B] hover:text-[#0F172A]"
+                            ? "bg-white font-semibold text-[#0F172A] shadow-xs ring-1 ring-slate-200/80"
+                            : "text-[#334155] hover:bg-white/60 hover:text-[#0F172A]"
                         }`}
                       >
                         {opt.label}
@@ -3989,8 +2934,10 @@ export function DashboardClient({
                     ))}
                   </div>
                 </div>
+              </>
+              )}
 
-              {onboardingMode && (
+              {onboardingMode && onboardingStep >= 3 && (
                 <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200/80 bg-[#FAFAFC] p-3 text-xs leading-relaxed text-[#475569]">
                   <input
                     type="checkbox"
@@ -4038,33 +2985,37 @@ export function DashboardClient({
               )}
 
               {onboardingMode ? (
-                <div className="flex flex-col gap-2.5 sm:flex-row">
+                <div className="flex w-full flex-col gap-3 sm:flex-row sm:gap-2.5">
                   <button
                     type="button"
-                    onClick={() => setOnboardingStep(1)}
-                    className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#0F172A] transition-colors hover:bg-slate-50"
+                    onClick={() => setOnboardingStep(onboardingStep === 3 ? 2 : 1)}
+                    className="flex h-12 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-[#0F172A] transition-colors hover:bg-slate-50 sm:h-11 sm:w-auto sm:text-xs sm:font-medium"
                   >
                     <FontAwesomeIcon icon={faArrowLeft} className="h-3 w-3" />
-                    Back to Profile
+                    {onboardingStep === 3 ? "Back to Studio Setup" : "Back to Profile"}
                   </button>
-                  <button
-                    type="submit"
-                    disabled={savingProfile || uploadingQr || uploadingLogo}
-                    className="flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white shadow-xs transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
-                  >
-                    {savingProfile ? (
-                      <FontAwesomeIcon
-                        icon={faCircleNotch}
-                        className="h-4 w-4 animate-spin"
-                      />
-                    ) : (
-                      <FontAwesomeIcon
-                        icon={faFloppyDisk}
-                        className="h-4 w-4"
-                      />
-                    )}
-                    Publish &amp; Next: Telegram →
-                  </button>
+                  {onboardingStep === 2 ? (
+                    <button
+                      type="button"
+                      onClick={handleAdvanceFromStudioSetup}
+                      className="flex h-12 w-full flex-none items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(15,23,42,0.5)] transition-all hover:bg-[#1E293B] active:scale-[0.99] sm:h-11 sm:flex-1 sm:font-medium"
+                    >
+                      Continue to Payments →
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={savingProfile || uploadingQr || uploadingLogo}
+                      className="flex h-12 w-full flex-none items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-semibold text-white shadow-[0_8px_20px_-8px_rgba(15,23,42,0.5)] transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50 sm:h-11 sm:flex-1 sm:font-medium"
+                    >
+                      {savingProfile ? (
+                        <FontAwesomeIcon icon={faCircleNotch} className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <FontAwesomeIcon icon={faFloppyDisk} className="h-4 w-4" />
+                      )}
+                      Save Payments &amp; Continue →
+                    </button>
+                  )}
                 </div>
               ) : (
                 <button
@@ -4089,8 +3040,8 @@ export function DashboardClient({
             </form>
             )}
 
-            {/* Right Column (Store Settings) / Onboarding Step 3: Storefront QR & Telegram Bot */}
-            {((onboardingMode && onboardingStep === 3) || !onboardingMode) && (
+            {/* Right Column (Store Settings) / Onboarding Step 4: Storefront QR & Telegram Bot */}
+            {((onboardingMode && onboardingStep === 4) || !onboardingMode) && (
               <div
                 className={`min-w-0 space-y-5 ${
                   onboardingMode ? "" : "lg:col-span-5"
@@ -4104,7 +3055,7 @@ export function DashboardClient({
                   />
                 )}
 
-                {onboardingMode && onboardingStep === 3 && profile && (
+                {onboardingMode && onboardingStep === 4 && profile && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5">
                     <div className="min-w-0">
                       <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
@@ -4149,34 +3100,35 @@ export function DashboardClient({
 
                 <div
                   id="telegram-setup"
-                  className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white"
+                  className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs"
                 >
-                <div className="relative flex flex-col items-center justify-center px-4 pt-5 pb-3 text-center">
+                <div className="relative flex flex-col items-center justify-center px-5 pt-6 pb-4 text-center">
                   {telegramConnected && (
-                    <span className="absolute right-3 top-3 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-600/20">
+                    <span className="absolute right-4 top-4 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20">
                       {telegramChats.length === 1
                         ? "Linked"
                         : `${telegramChats.length} linked`}
                     </span>
                   )}
-                  <FontAwesomeIcon
-                    icon={faTelegram}
-                    style={{ width: "4rem", height: "4rem" }}
-                    className="text-[#229ED9]"
-                  />
+                  <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#229ED9]/10 ring-1 ring-[#229ED9]/20">
+                    <FontAwesomeIcon
+                      icon={faTelegram}
+                      className="h-8 w-8 text-[#229ED9]"
+                    />
+                  </span>
                   <h2 className="font-display-brief mt-3 text-base font-bold text-[#0F172A]">
                     {telegramConnected ? "Telegram Connected" : "Connect Telegram Bot"}
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#64748B]">
+                  <p className="mt-1 text-xs text-[#475569]">
                     {telegramConnected
                       ? `Order alerts, /stock & reports (${telegramChats.length}/${MAX_TELEGRAM_CHATS_PER_SELLER})`
                       : "1-tap order alerts, /stock & monthly income"}
                   </p>
                 </div>
 
-                <div className="space-y-2.5 p-3.5 pt-1">
+                <div className="space-y-3 px-5 pb-5 pt-1">
                   {!telegramConnected && !generatedTgLink && (
-                    <ol className="space-y-2 rounded-xl border border-slate-200/80 bg-[#FAFAFC] p-3 text-left text-xs text-[#475569]">
+                    <ol className="space-y-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5 text-left text-xs text-[#334155]">
                       {[
                         {
                           num: "1",
@@ -4248,7 +3200,7 @@ export function DashboardClient({
                       disabled={connectingTg || !profile}
                       className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium transition-all active:scale-[0.99] ${
                         !profile
-                          ? "cursor-not-allowed bg-[#F5F5F7] text-[#64748B]"
+                          ? "cursor-not-allowed border border-slate-200 bg-slate-100 text-[#475569]"
                           : "bg-[#229ED9] text-white shadow-xs hover:bg-[#1D8EC4]"
                       }`}
                     >
@@ -4372,23 +3324,23 @@ export function DashboardClient({
                         </button>
                       </div>
 
-                      <div className="rounded-xl border border-slate-200/80 bg-[#FAFAFC]">
+                      <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-[#F8FAFC]">
                         <button
                           type="button"
                           onClick={() => setShowTgSettings((prev) => !prev)}
-                          className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-semibold text-[#0F172A] hover:bg-slate-100/60"
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100/80"
                         >
                           <span>Configure Alerts &amp; Commands</span>
                           <FontAwesomeIcon
                             icon={faChevronDown}
-                            className={`h-3 w-3 text-[#475569] transition-transform duration-200 ${
+                            className={`h-3 w-3 text-[#334155] transition-transform duration-200 ${
                               showTgSettings ? "rotate-180" : ""
                             }`}
                           />
                         </button>
 
                         {showTgSettings && (
-                          <div className="space-y-2 border-t border-slate-200/80 bg-white p-3 text-xs">
+                          <div className="space-y-2 border-t border-slate-200/80 bg-white p-3.5 text-xs">
                             {(
                               [
                                 {
@@ -4418,14 +3370,14 @@ export function DashboardClient({
                                   onClick={() =>
                                     handleToggleTelegramPref(item.key)
                                   }
-                                  className="flex w-full items-center justify-between gap-3 rounded-lg px-1 py-1 text-left transition-colors hover:bg-slate-50"
+                                  className="flex w-full items-center justify-between gap-3 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-slate-50"
                                 >
-                                  <span className="text-[#334155]">
+                                  <span className="font-medium text-[#1E293B]">
                                     {item.label}
                                   </span>
                                   <span
                                     className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                                      enabled ? "bg-[#229ED9]" : "bg-slate-200"
+                                      enabled ? "bg-[#229ED9]" : "bg-slate-300"
                                     }`}
                                   >
                                     <span
@@ -4440,12 +3392,16 @@ export function DashboardClient({
                               );
                             })}
 
-                            <div className="border-t border-slate-100 pt-2 text-[11px] text-[#64748B]">
-                              Commands in Telegram:{" "}
-                              <code className="text-[#0F172A]">/pending</code> ·{" "}
-                              <code className="text-[#0F172A]">/stock</code> ·{" "}
-                              <code className="text-[#0F172A]">/today</code> ·{" "}
-                              <code className="text-[#0F172A]">/analytics</code>
+                            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2.5 text-[11px] text-[#475569]">
+                              <span className="font-medium">Commands:</span>
+                              {(["/pending", "/stock", "/today", "/analytics"] as const).map((cmd) => (
+                                <code
+                                  key={cmd}
+                                  className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#0F172A]"
+                                >
+                                  {cmd}
+                                </code>
+                              ))}
                             </div>
                           </div>
                         )}
@@ -4455,23 +3411,22 @@ export function DashboardClient({
                 </div>
               </div>
 
-              {onboardingMode && onboardingStep === 3 && (
+              {onboardingMode && onboardingStep === 4 && (
                 <div className="space-y-2.5">
                   <button
                     type="button"
-                    onClick={() => setOnboardingStep(4)}
+                    onClick={handleLaunchStudio}
                     className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white shadow-xs transition-all hover:bg-[#1E293B] active:scale-[0.99]"
                   >
-                    {telegramConnected
-                      ? "Finish Setup →"
-                      : "Skip Telegram & Finish →"}
+                    <span>Launch My Studio</span>
+                    <span aria-hidden="true">✦</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setOnboardingStep(2)}
+                    onClick={() => setOnboardingStep(3)}
                     className="w-full py-1.5 text-center text-xs font-medium text-[#64748B] hover:text-[#0F172A] hover:underline"
                   >
-                    ← Back to Store Settings
+                    ← Back to Payments
                   </button>
                 </div>
               )}
@@ -4481,11 +3436,16 @@ export function DashboardClient({
         )}
 
         {/* ===================================================================
-            STEP 4: SETUP COMPLETE CELEBRATION VIEW
+            STEP 5: SETUP COMPLETE CELEBRATION VIEW
             =================================================================== */}
-        {onboardingMode && onboardingStep === 4 && profile && (
+        {onboardingMode && onboardingStep === 5 && profile && (
           <div className="mx-auto max-w-lg py-10">
-            <div className="animate-fade-up overflow-hidden rounded-3xl border border-emerald-200/90 bg-white p-6 text-center shadow-lg shadow-emerald-900/[0.04] sm:p-8">
+            <div className="animate-fade-up relative overflow-hidden rounded-3xl border border-emerald-200/90 bg-white p-6 text-center shadow-lg shadow-emerald-900/[0.04] sm:p-8">
+              <div className="pointer-events-none absolute inset-x-0 top-8 mx-auto flex max-w-xs justify-between px-8 text-lg" aria-hidden="true">
+                <span className="animate-bounce text-amber-400">✦</span>
+                <span className="animate-pulse text-emerald-500">✦</span>
+                <span className="animate-bounce text-sky-400">✦</span>
+              </div>
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 ring-8 ring-emerald-50/70">
                 <FontAwesomeIcon
                   icon={faCircleCheck}
@@ -4494,14 +3454,13 @@ export function DashboardClient({
               </div>
 
               <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
-                Setup Complete
+                Studio launched
               </span>
               <h2 className="font-display-brief mt-2 text-2xl font-bold text-[#0F172A] sm:text-3xl">
                 {profile.businessName} is ready to sell
               </h2>
               <p className="mt-1.5 text-sm text-[#475569]">
-                Your storefront is live with 0% direct UPI checkout. Share your link
-                or add your first product below.
+                Your storefront is live. Taking you to Seller Studio in a moment.
               </p>
 
               <div className="mt-6 space-y-2 rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-4 text-left text-xs">

@@ -101,5 +101,10 @@ service cloud.firestore {
     match /store_reports/{reportId} {
       allow read, write: if false;
     }
+
+    // 7. Monthly Studio Visit Counters for Home Page Top 10 Discovery (Server-only via Firebase Admin SDK)
+    match /studio_monthly_visits/{yearMonth}/studios/{sellerId} {
+      allow read, write: if false;
+    }
   }
 }
