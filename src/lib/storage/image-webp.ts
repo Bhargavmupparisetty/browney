@@ -6,7 +6,9 @@ export type UploadScope =
   | "seller_product"
   | "seller_upi"
   | "seller_logo"
-  | "buyer_screenshot";
+  | "buyer_screenshot"
+  | "seller_subscription_proof"
+  | "admin_billing_qr";
 
 export interface CompressionPreset {
   maxDimension: number;
@@ -18,8 +20,10 @@ export function getCompressionPreset(scope: UploadScope): CompressionPreset {
     case "seller_logo":
       return { maxDimension: 512, targetBytes: 150 * 1024 };
     case "seller_upi":
+    case "admin_billing_qr":
       return { maxDimension: 1024, targetBytes: 250 * 1024 };
     case "buyer_screenshot":
+    case "seller_subscription_proof":
       return { maxDimension: 1280, targetBytes: 350 * 1024 };
     case "seller_product":
     default:

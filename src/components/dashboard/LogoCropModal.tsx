@@ -158,7 +158,7 @@ export function LogoCropModal({
             type="button"
             disabled={uploading}
             onClick={onCancel}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#52525B] transition hover:bg-slate-100 hover:text-[#111111] disabled:opacity-50"
+            className="shrink-0 p-1 text-[#64748B] transition-colors hover:text-[#111111] disabled:opacity-50"
             aria-label="Close"
           >
             <FontAwesomeIcon icon={faXmark} className="h-4 w-4" />

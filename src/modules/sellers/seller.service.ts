@@ -3,6 +3,11 @@ import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
 import { normalizeStorefrontTemplate } from "@/config/storefront-templates";
 import {
+  isFreeStorefrontTheme,
+  isSellerProActive,
+  PLAN_LIMITS,
+} from "@/config/plans";
+import {
   CACHE_TTLS,
   MAX_TELEGRAM_CHATS_PER_SELLER,
 } from "@/config/constants";
@@ -11,10 +16,12 @@ import { cacheDel, cacheKeys, withCache } from "@/lib/cache/upstash";
 import { AppError } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { sendSellerEmailOtpEmail } from "@/lib/notifications/email";
+import { getIstPeriodBounds } from "@/lib/time";
 import {
   getLinkedTelegramChats,
   mergeVerifiedEmailEntries,
   normalizeTelegramPrefs,
+  sellerLogoUrlSchema,
   sellerProfileInputSchema,
   telegramPrefsSchema,
   userProfileUpdateSchema,
@@ -198,6 +205,24 @@ export async function upsertSellerProfile(
       );
     }
 
+    const requestedTemplate = normalizeStorefrontTemplate(
+      input.template ?? existingSeller?.template
+    );
+    const prevNormalizedTemplate = normalizeStorefrontTemplate(
+      existingSeller?.template
+    );
+    if (
+      !isSellerProActive(existingSeller) &&
+      !isFreeStorefrontTheme(requestedTemplate) &&
+      requestedTemplate !== prevNormalizedTemplate
+    ) {
+      throw new AppError(
+        "FORBIDDEN",
+        "This storefront theme is part of Studio Pro. Upgrade to unlock all 9 signature themes.",
+        403
+      );
+    }
+
     const profile: SellerProfile = {
       id: sellerId,
       slug: input.slug,
@@ -216,9 +241,29 @@ export async function upsertSellerProfile(
       ...(input.shopLocation ? { shopLocation: input.shopLocation } : {}),
       ...(input.shopMapUrl ? { shopMapUrl: input.shopMapUrl } : {}),
       defaultDeliveryType: input.defaultDeliveryType ?? "PHYSICAL",
-      template: normalizeStorefrontTemplate(
-        input.template ?? existingSeller?.template
-      ),
+      template: requestedTemplate,
+      ...(existingSeller?.planTier ? { planTier: existingSeller.planTier } : {}),
+      ...(existingSeller?.planBillingCycle !== undefined
+        ? { planBillingCycle: existingSeller.planBillingCycle }
+        : {}),
+      ...(existingSeller?.planActivatedAt !== undefined
+        ? { planActivatedAt: existingSeller.planActivatedAt }
+        : {}),
+      ...(existingSeller?.planExpiresAt !== undefined
+        ? { planExpiresAt: existingSeller.planExpiresAt }
+        : {}),
+      ...(existingSeller?.suspended !== undefined
+        ? { suspended: existingSeller.suspended }
+        : {}),
+      ...(existingSeller?.suspensionReason !== undefined
+        ? { suspensionReason: existingSeller.suspensionReason }
+        : {}),
+      ...(existingSeller?.appealMessage !== undefined
+        ? { appealMessage: existingSeller.appealMessage }
+        : {}),
+      ...(existingSeller?.appealSubmittedAt !== undefined
+        ? { appealSubmittedAt: existingSeller.appealSubmittedAt }
+        : {}),
       lastActiveAt: nowIso,
       avgConfirmationMinutes: existingSeller?.avgConfirmationMinutes ?? null,
       confirmedCountForAvg: existingSeller?.confirmedCountForAvg ?? 0,
@@ -251,14 +296,57 @@ export async function upsertSellerProfile(
     return profile;
   });
 
+  const { prevYearMonthKeyIst, yearMonthKeyIst } = getIstPeriodBounds();
   const keysToBust = [
     cacheKeys.sellerProfile(sellerId),
     cacheKeys.slugLookup(input.slug),
+    cacheKeys.topStudiosLeaderboard(prevYearMonthKeyIst),
+    cacheKeys.topStudiosLeaderboard(yearMonthKeyIst),
     ...(previousSlug ? [cacheKeys.slugLookup(previousSlug)] : []),
   ];
   await cacheDel(...keysToBust);
 
   return updatedProfile;
+}
+
+/**
+ * Updates only the seller's brand logo immediately on upload/removal for an existing storefront,
+ * busting both seller profile and homepage Most Visited Studios caches right away.
+ */
+export async function updateSellerLogo(
+  sellerId: string,
+  rawLogoUrl: unknown
+): Promise<SellerProfile | null> {
+  const parsedLogo = sellerLogoUrlSchema.parse(rawLogoUrl ?? "");
+  const nextLogoUrl = parsedLogo || undefined;
+  const db = getAdminDb();
+  const sellerRef = db.collection("sellers").doc(sellerId);
+  const snap = await sellerRef.get();
+  if (!snap.exists) {
+    return null;
+  }
+
+  const existing = snap.data() as SellerProfile;
+  const nowIso = new Date().toISOString();
+  await sellerRef.update({
+    logoUrl: nextLogoUrl ?? FieldValue.delete(),
+    updatedAt: nowIso,
+  });
+
+  const { prevYearMonthKeyIst, yearMonthKeyIst } = getIstPeriodBounds();
+  await cacheDel(
+    cacheKeys.sellerProfile(sellerId),
+    cacheKeys.slugLookup(existing.slug),
+    cacheKeys.topStudiosLeaderboard(prevYearMonthKeyIst),
+    cacheKeys.topStudiosLeaderboard(yearMonthKeyIst)
+  );
+
+  const { logoUrl: _prevLogo, ...rest } = existing;
+  return {
+    ...rest,
+    ...(nextLogoUrl ? { logoUrl: nextLogoUrl } : {}),
+    updatedAt: nowIso,
+  };
 }
 
 export async function getSellerSecrets(
@@ -289,17 +377,25 @@ export async function generateTelegramConnectLink(
 
   await db.runTransaction(async (tx) => {
     const secretsRef = db.collection("seller_secrets").doc(sellerId);
-    const secretsSnap = await tx.get(secretsRef);
+    const sellerRef = db.collection("sellers").doc(sellerId);
+    const [secretsSnap, sellerSnap] = await Promise.all([
+      tx.get(secretsRef),
+      tx.get(sellerRef),
+    ]);
+    const sellerData = sellerSnap.exists
+      ? (sellerSnap.data() as SellerProfile)
+      : null;
+    const maxChats = isSellerProActive(sellerData)
+      ? PLAN_LIMITS.PRO.maxTelegramChats
+      : PLAN_LIMITS.FREE.maxTelegramChats;
 
     if (secretsSnap.exists) {
       const prev = secretsSnap.data() as SellerSecrets;
-      if (
-        getLinkedTelegramChats(prev).length >= MAX_TELEGRAM_CHATS_PER_SELLER
-      ) {
+      if (getLinkedTelegramChats(prev).length >= maxChats) {
         throw new AppError(
-          "VALIDATION_ERROR",
-          `Maximum ${MAX_TELEGRAM_CHATS_PER_SELLER} Telegram accounts allowed per store. Remove one first to connect another.`,
-          400
+          "FORBIDDEN",
+          "Your store already has a linked Telegram account. Disconnect it first to connect another.",
+          403
         );
       }
       if (prev.telegramLinkToken) {
@@ -456,6 +552,10 @@ export async function consumeTelegramLinkToken(params: {
     ]);
 
     if (!sellerSnap.exists) return null;
+    const sellerData = sellerSnap.data() as SellerProfile;
+    const maxChats = isSellerProActive(sellerData)
+      ? PLAN_LIMITS.PRO.maxTelegramChats
+      : PLAN_LIMITS.FREE.maxTelegramChats;
 
     const prevSecrets = secretsSnap.exists
       ? (secretsSnap.data() as SellerSecrets)
@@ -465,27 +565,19 @@ export async function consumeTelegramLinkToken(params: {
       (c) => c.chatId === params.chatId
     );
 
-    if (
-      existingIndex === -1 &&
-      existingChats.length >= MAX_TELEGRAM_CHATS_PER_SELLER
-    ) {
+    if (existingIndex === -1 && existingChats.length >= maxChats) {
       tx.delete(tokenRef);
       return null;
     }
 
-    const nextChats: SellerTelegramRecipient[] = [...existingChats];
-    if (existingIndex >= 0) {
-      nextChats[existingIndex] = {
-        ...nextChats[existingIndex]!,
-        username: params.telegramUsername,
-      };
-    } else {
-      nextChats.push({
-        chatId: params.chatId,
-        username: params.telegramUsername,
-        linkedAt: nowIso,
-      });
-    }
+    const nextEntry: SellerTelegramRecipient = {
+      chatId: params.chatId,
+      username: params.telegramUsername,
+      linkedAt:
+        existingIndex >= 0
+          ? existingChats[existingIndex]!.linkedAt
+          : nowIso,
+    };
 
     tx.delete(tokenRef);
     tx.set(db.collection("telegram_chats").doc(params.chatId), {
@@ -496,9 +588,9 @@ export async function consumeTelegramLinkToken(params: {
       secretsRef,
       {
         sellerId,
-        telegramChatId: nextChats[0]!.chatId,
-        telegramUsername: nextChats[0]!.username,
-        telegramChats: nextChats,
+        telegramChatId: nextEntry.chatId,
+        telegramUsername: nextEntry.username,
+        telegramChats: [nextEntry],
         telegramLinkToken: null,
         telegramLinkExpiresAt: null,
         updatedAt: nowIso,
@@ -966,6 +1058,23 @@ export async function touchSellerPresence(sellerId: string): Promise<void> {
   } catch {
     // Best-effort heartbeat; never fail primary operation
   }
+}
+
+export async function setTelegramSessionClosed(
+  sellerId: string,
+  closed: boolean
+): Promise<void> {
+  const db = getAdminDb();
+  await db
+    .collection("seller_secrets")
+    .doc(sellerId)
+    .set(
+      {
+        telegramSessionClosed: closed,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
 }
 
 /**

@@ -16,6 +16,8 @@ import {
   faChartLine,
   faCheck,
   faChevronDown,
+  faChevronLeft,
+  faChevronRight,
   faCircleCheck,
   faCircleNotch,
   faCloudArrowUp,
@@ -27,6 +29,7 @@ import {
   faLeaf,
   faLink,
   faLocationDot,
+  faLock,
   faPhone,
   faPlus,
   faQrcode,
@@ -35,14 +38,27 @@ import {
   faSliders,
   faTruckFast,
   faUser,
+  faUsers,
   faWallet,
+  faWandMagicSparkles,
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
 import { faInstagram, faTelegram } from "@fortawesome/free-brands-svg-icons";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import { LogoCropModal } from "@/components/dashboard/LogoCropModal";
+import { StudioProUpgradeModal } from "@/components/dashboard/StudioProUpgradeModal";
 import { StorefrontQrCard } from "@/components/storefront/StorefrontQrCard";
-import { INDIAN_PHONE_REGEX, MAX_TELEGRAM_CHATS_PER_SELLER, RESERVED_SLUGS, SLUG_REGEX } from "@/config/constants";
+import {
+  INDIAN_PHONE_REGEX,
+  MAX_TELEGRAM_CHATS_PER_SELLER,
+  RESERVED_SLUGS,
+  SLUG_REGEX,
+} from "@/config/constants";
+import {
+  getSellerPlanStatus,
+  isFreeStorefrontTheme,
+  PLAN_LIMITS,
+} from "@/config/plans";
 import {
   normalizeStorefrontTemplate,
   STOREFRONT_TEMPLATE_OPTIONS,
@@ -52,10 +68,12 @@ import { signOutFirebaseClient } from "@/lib/firebase/client";
 import { formatByteSize, uploadImageToR2, uploadVideoToR2 } from "@/lib/storage/image-webp";
 import { detectUpiQrFromFile } from "@/lib/storage/qr-validate";
 import {
+  isPlainLocationText,
   isValidGoogleMapsUrl,
   isValidHttpUrl,
   isValidInstagramInput,
   isValidUpiId,
+  normalizeGoogleMapsInput,
 } from "@/lib/validation";
 import { formatIstDateTime } from "@/lib/time";
 
@@ -72,6 +90,11 @@ const ProductsCatalogTab = dynamic(() =>
 const BuyerQnaTab = dynamic(() =>
   import("@/components/dashboard/tabs/BuyerQnaTab").then((m) => m.BuyerQnaTab)
 );
+const SubscribersTab = dynamic(() =>
+  import("@/components/dashboard/tabs/SubscribersTab").then(
+    (m) => m.SubscribersTab
+  )
+);
 const UserProfileSection = dynamic(() =>
   import("@/components/dashboard/tabs/UserProfileSection").then(
     (m) => m.UserProfileSection
@@ -87,6 +110,7 @@ import {
   type SellerProfile,
   type SellerTelegramPrefs,
   type SellerTelegramRecipient,
+  type StudioSubscriber,
   type UserProfile,
 } from "@/types/domain";
 
@@ -122,6 +146,7 @@ interface DashboardClientProps {
   initialAnalytics: SellerAnalyticsSummary;
   initialQna: ProductQnA[];
   initialSubscriberCount?: number;
+  initialSubscribers?: StudioSubscriber[];
 }
 
 export function DashboardClient({
@@ -140,15 +165,17 @@ export function DashboardClient({
   initialAnalytics,
   initialQna,
   initialSubscriberCount = 0,
+  initialSubscribers = [],
 }: DashboardClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
-    "orders" | "products" | "qna" | "profile" | "settings"
+    "orders" | "products" | "qna" | "subscribers" | "profile" | "settings"
   >(initialProfile ? "orders" : "settings");
   const [onboardingMode, setOnboardingMode] = useState(!initialProfile);
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const themeScrollerRef = useRef<HTMLDivElement | null>(null);
 
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     if (initialUserProfile) return initialUserProfile;
@@ -466,7 +493,25 @@ export function DashboardClient({
   const [prodVariants, setProdVariants] = useState("");
   const [prodStockCount, setProdStockCount] = useState("");
   const [prodImageUrls, setProdImageUrls] = useState<string[]>([]);
-  const [prodVideoUrl, setProdVideoUrl] = useState("");
+  const [prodVideoUrls, setProdVideoUrls] = useState<string[]>([]);
+  const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
+  const [upgradeReasonHint, setUpgradeReasonHint] = useState<string | null>(null);
+
+  const planStatus = getSellerPlanStatus(profile);
+  const isPro = planStatus.isPro;
+
+  function openProUpgradeModal(reason?: string) {
+    setUpgradeReasonHint(reason || null);
+    setUpgradeModalOpen(true);
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("upgrade") === "pro" || params.get("billing") === "renew") {
+      setUpgradeModalOpen(true);
+    }
+  }, []);
   const [editingProductId, setEditingProductId] = useState<string | null>(null);
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
   const [deletingProdId, setDeletingProdId] = useState<string | null>(null);
@@ -567,9 +612,30 @@ export function DashboardClient({
       if (publicUrl) {
         setLogoUrl(publicUrl);
         setPendingLogoFile(null);
+
+        let persistedImmediately = false;
+        if (profile && !onboardingMode) {
+          try {
+            const patchRes = await fetch("/api/seller/profile", {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ logoUrl: publicUrl }),
+            });
+            const patchJson = await patchRes.json().catch(() => null);
+            if (patchRes.ok && patchJson?.ok && patchJson.data?.profile) {
+              setProfile(patchJson.data.profile);
+              persistedImmediately = true;
+            }
+          } catch {
+            // Will still save on form submit if immediate PATCH fails
+          }
+        }
+
         setBannerMsg({
           tone: "ok",
-          text: `Brand logo uploaded (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}). Click Save Storefront Settings to publish.`,
+          text: persistedImmediately
+            ? `Brand logo updated live (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}).`
+            : `Brand logo uploaded (${formatByteSize(originalBytes)} → ${formatByteSize(compressedBytes)}). Click Save Storefront Settings to publish.`,
           scope: "settings",
         });
       }
@@ -755,7 +821,20 @@ export function DashboardClient({
       });
       return;
     }
-    if (shopLocation.trim().length > 220) {
+    let resolvedShopLocation = shopLocation.trim();
+    const rawMapInput = shopMapUrl.trim();
+    if (!resolvedShopLocation && isPlainLocationText(rawMapInput)) {
+      resolvedShopLocation = rawMapInput.slice(0, 220);
+      setShopLocation(resolvedShopLocation);
+    }
+    const normalizedShopMapUrl = rawMapInput
+      ? normalizeGoogleMapsInput(rawMapInput)
+      : "";
+    if (normalizedShopMapUrl !== shopMapUrl && rawMapInput) {
+      setShopMapUrl(normalizedShopMapUrl);
+    }
+
+    if (resolvedShopLocation.length > 220) {
       setBannerMsg({
         tone: "err",
         text: "Shop / stall location must be 220 characters or fewer.",
@@ -763,11 +842,11 @@ export function DashboardClient({
       });
       return;
     }
-    if (shopMapUrl.trim() && !isValidGoogleMapsUrl(shopMapUrl)) {
+    if (normalizedShopMapUrl && !isValidGoogleMapsUrl(normalizedShopMapUrl)) {
       setShowOptionalSettings(true);
       setBannerMsg({
         tone: "err",
-        text: "Google Maps link must be a valid Google Maps URL (e.g. https://maps.app.goo.gl/... or https://maps.google.com/...).",
+        text: "Enter your city/address or a valid Google Maps link (non-Google links are not allowed).",
         scope: "settings",
       });
       return;
@@ -816,8 +895,8 @@ export function DashboardClient({
           showPhonePublicly,
           bio,
           goals,
-          shopLocation,
-          shopMapUrl,
+          shopLocation: resolvedShopLocation,
+          shopMapUrl: normalizedShopMapUrl,
           socialLinks: { instagram, website },
           upiId: cleanUpiId,
           upiQrUrl,
@@ -1361,11 +1440,19 @@ export function DashboardClient({
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    const remainingSlots = Math.max(0, 3 - prodImageUrls.length);
+    const maxMedia = isPro
+      ? PLAN_LIMITS.PRO.maxMediaPerProduct
+      : PLAN_LIMITS.FREE.maxMediaPerProduct;
+    const remainingSlots = Math.max(
+      0,
+      maxMedia - (prodImageUrls.length + prodVideoUrls.length)
+    );
     if (remainingSlots === 0) {
       setBannerMsg({
         tone: "err",
-        text: "Maximum 3 photos per product. Remove one to upload another.",
+        text: isPro
+          ? "Maximum 5 media items (photos + videos) per product. Remove one to upload another."
+          : "Starter plan supports 1 photo per product. Upgrade to Studio Pro for up to 5 photos & videos.",
         scope: "products",
       });
       e.target.value = "";
@@ -1397,12 +1484,17 @@ export function DashboardClient({
       }
 
       if (uploaded.length > 0) {
-        setProdImageUrls((prev) => [...prev, ...uploaded].slice(0, 3));
+        setProdImageUrls((prev) =>
+          [...prev, ...uploaded].slice(
+            0,
+            Math.max(0, maxMedia - prodVideoUrls.length)
+          )
+        );
         setBannerMsg({
           tone: "ok",
           text:
             skippedCount > 0
-              ? `Uploaded ${uploaded.length} photo${uploaded.length > 1 ? "s" : ""} (limit 3 max; skipped ${skippedCount}).`
+              ? `Uploaded ${uploaded.length} photo${uploaded.length > 1 ? "s" : ""} (limit ${maxMedia} max; skipped ${skippedCount}).`
               : `${uploaded.length} product photo${uploaded.length > 1 ? "s" : ""} uploaded (${formatByteSize(totalOrig)} → ${formatByteSize(totalComp)}).`,
           scope: "products",
         });
@@ -1422,18 +1514,58 @@ export function DashboardClient({
   async function handleProductVideoUpload(
     e: React.ChangeEvent<HTMLInputElement>
   ) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+
+    if (!isPro) {
+      e.target.value = "";
+      openProUpgradeModal(
+        "Product videos are included in Studio Pro (up to 5 photos or videos per product, max 25 MB each)."
+      );
+      return;
+    }
+
+    const maxMedia = PLAN_LIMITS.PRO.maxMediaPerProduct;
+    const remainingSlots = Math.max(
+      0,
+      maxMedia - (prodImageUrls.length + prodVideoUrls.length)
+    );
+    if (remainingSlots === 0) {
+      setBannerMsg({
+        tone: "err",
+        text: "Maximum 5 media items (photos + videos) per product. Remove one to add another.",
+        scope: "products",
+      });
+      e.target.value = "";
+      return;
+    }
+
+    const filesToUpload = Array.from(fileList).slice(0, remainingSlots);
     setUploadingProdVideo(true);
     setBannerMsg(null);
 
     try {
-      const { publicUrl, sizeBytes } = await uploadVideoToR2({ file });
-      if (publicUrl) {
-        setProdVideoUrl(publicUrl);
+      const uploadedUrls: string[] = [];
+      let totalSize = 0;
+
+      for (const file of filesToUpload) {
+        const { publicUrl, sizeBytes } = await uploadVideoToR2({ file });
+        if (publicUrl) {
+          uploadedUrls.push(publicUrl);
+          totalSize += sizeBytes;
+        }
+      }
+
+      if (uploadedUrls.length > 0) {
+        setProdVideoUrls((prev) =>
+          [...prev, ...uploadedUrls].slice(
+            0,
+            Math.max(0, maxMedia - prodImageUrls.length)
+          )
+        );
         setBannerMsg({
           tone: "ok",
-          text: `Product video uploaded (${formatByteSize(sizeBytes)}).`,
+          text: `${uploadedUrls.length} product video${uploadedUrls.length > 1 ? "s" : ""} uploaded (${formatByteSize(totalSize)}).`,
           scope: "products",
         });
       }
@@ -1457,12 +1589,20 @@ export function DashboardClient({
     setProdType(prod.productType);
     setProdVariants((prod.variants || []).join(", "));
     setProdStockCount(prod.stockCount === null ? "" : String(prod.stockCount));
-    setProdImageUrls(
+    const existingImgs =
       prod.imageUrls && prod.imageUrls.length > 0
-        ? prod.imageUrls.slice(0, 3)
-        : [prod.imageUrl]
-    );
-    setProdVideoUrl(prod.videoUrl || "");
+        ? prod.imageUrls.filter(Boolean).slice(0, 5)
+        : prod.imageUrl
+          ? [prod.imageUrl]
+          : [];
+    const existingVids =
+      prod.videoUrls && prod.videoUrls.length > 0
+        ? prod.videoUrls.filter(Boolean).slice(0, 5)
+        : prod.videoUrl
+          ? [prod.videoUrl]
+          : [];
+    setProdImageUrls(existingImgs);
+    setProdVideoUrls(existingVids);
     setConfirmDeleteProdId(null);
     setBannerMsg(null);
     setProductView("form");
@@ -1480,7 +1620,7 @@ export function DashboardClient({
     setProdVariants("");
     setProdStockCount("");
     setProdImageUrls([]);
-    setProdVideoUrl("");
+    setProdVideoUrls([]);
   }
 
   async function handleSaveInlineLocation(
@@ -1529,8 +1669,12 @@ export function DashboardClient({
     setBannerMsg(null);
 
     try {
-      if (prodImageUrls.length === 0) {
-        throw new Error("Please upload at least 1 product photo.");
+      if (prodImageUrls.length + prodVideoUrls.length === 0) {
+        throw new Error(
+          isPro
+            ? "Please upload at least 1 product photo or video."
+            : "Please upload a product photo."
+        );
       }
 
       const trimmedStock = prodStockCount.trim();
@@ -1554,13 +1698,22 @@ export function DashboardClient({
         )
       ).slice(0, 20);
 
+      const maxMedia = isPro
+        ? PLAN_LIMITS.PRO.maxMediaPerProduct
+        : PLAN_LIMITS.FREE.maxMediaPerProduct;
+      const cleanImages = prodImageUrls.slice(0, maxMedia);
+      const cleanVideos = isPro
+        ? prodVideoUrls.slice(0, Math.max(0, maxMedia - cleanImages.length))
+        : [];
+
       const payload = {
         title: prodTitle,
         description: prodDesc,
         priceInr: Number(prodPrice),
-        imageUrl: prodImageUrls[0],
-        imageUrls: prodImageUrls.slice(0, 3),
-        videoUrl: prodVideoUrl,
+        imageUrl: cleanImages[0] || "",
+        imageUrls: cleanImages,
+        videoUrl: cleanVideos[0] || "",
+        videoUrls: cleanVideos,
         productType: prodType,
         variants: parsedVariants,
         ...(editingProductId ? {} : { inStock: true }),
@@ -1794,19 +1947,52 @@ export function DashboardClient({
     <div className="relative isolate min-h-screen overflow-x-clip bg-white text-[#0F172A]">
       <TopAmbientAurora />
 
-      <div className="relative mx-auto max-w-6xl px-4 py-5 sm:px-8 sm:py-10">
-        {/* Clean Modern Header — No Email Text Clutter, Top-Right Profile Settings Menu */}
-        <header className="flex items-center justify-between gap-3 border-b border-slate-200/80 pb-4 sm:gap-4 sm:pb-6">
+      <div className="relative mx-auto max-w-[1380px] px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
+        {/* Clean Modern Header — Reactive two-row on mobile (title top, actions right below) */}
+        <header className="flex flex-col gap-2.5 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:pb-6">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[#64748B]">
+            <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
               Gloombook Seller Studio
             </p>
-            <h1 className="font-display-brief mt-0.5 truncate text-xl font-bold text-[#0F172A] sm:mt-1 sm:text-4xl">
+            <h1 className="font-display-brief mt-0.5 truncate text-[clamp(1.25rem,5.2vw,2.25rem)] font-bold leading-tight text-[#0F172A] sm:mt-1">
               {profile?.businessName || "Set Up Your Store"}
             </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center justify-end gap-2 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => openProUpgradeModal()}
+              className={`inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-xs font-medium transition-all active:scale-[0.99] ${
+                isPro
+                  ? planStatus.isExpiringSoon
+                    ? "border border-amber-300/90 bg-amber-50/80 text-amber-950 hover:bg-amber-100/80"
+                    : "border border-slate-200/90 bg-white text-[#0F172A] shadow-2xs hover:border-slate-300 hover:bg-slate-50"
+                  : "bg-[#0F172A] pr-3.5 pl-2.5 text-white shadow-xs hover:bg-[#1E293B]"
+              }`}
+            >
+              {isPro ? (
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    planStatus.isExpiringSoon ? "bg-amber-500" : "bg-emerald-500"
+                  }`}
+                />
+              ) : (
+                <span className="font-mono-tabular rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-white uppercase">
+                  Pro
+                </span>
+              )}
+              <span>
+                {isPro
+                  ? planStatus.isExpiringSoon && planStatus.daysRemaining !== null
+                    ? `Renew (${planStatus.daysRemaining}d)`
+                    : "Studio Pro"
+                  : planStatus.isExpiredPro
+                    ? "Renew"
+                    : "Upgrade"}
+              </span>
+            </button>
+
             {profile && (
               <Link
                 href={`/gloombook/${profile.slug}`}
@@ -1977,6 +2163,7 @@ export function DashboardClient({
             {activeTab === "profile" || activeTab === "settings" ? (
               <button
                 type="button"
+                aria-label={profile ? "Back to Studio" : "Back to Guided Setup"}
                 onClick={() => {
                   if (!profile) {
                     setOnboardingMode(true);
@@ -1985,64 +2172,79 @@ export function DashboardClient({
                     setActiveTab("orders");
                   }
                 }}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#0F172A] transition-colors hover:bg-slate-50"
+                className="inline-flex items-center p-1 text-[#475569] transition-colors hover:text-[#0F172A]"
               >
-                <FontAwesomeIcon icon={faArrowLeft} className="h-3 w-3" />
-                {profile ? "Back to Studio" : "Back to Guided Setup"}
+                <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
               </button>
             ) : (
-              <nav className="grid w-full grid-cols-3 gap-1 rounded-2xl bg-[#F5F5F7] p-1 sm:inline-flex sm:w-auto sm:p-1.5">
+              <nav
+                aria-label="Studio sections"
+                className="flex w-full items-center gap-2 border-b border-slate-200/80 sm:gap-7"
+              >
                 {[
                   {
                     id: "orders" as const,
                     icon: faChartLine,
+                    label: "Orders & Analytics",
                     mobileLabel: "Orders",
                     badge: analytics.pendingOrdersCount,
-                    label: `Orders (${analytics.pendingOrdersCount} Pending)`,
                   },
                   {
                     id: "products" as const,
                     icon: faBoxesStacked,
+                    label: "Products",
                     mobileLabel: "Products",
                     badge: products.length,
-                    label: `Products (${products.length})`,
                   },
                   {
                     id: "qna" as const,
                     icon: faComments,
+                    label: "Questions",
                     mobileLabel: "Q&A",
                     badge: qnaList.filter((q) => !q.answeredAt).length,
-                    label: (() => {
-                      const pendingCount = qnaList.filter((q) => !q.answeredAt).length;
-                      return pendingCount > 0 ? `Questions (${pendingCount})` : "Questions";
-                    })(),
                   },
-                ].map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-2 text-[11px] font-medium transition-all sm:flex-row sm:gap-2 sm:whitespace-nowrap sm:px-4 sm:text-xs ${
-                      activeTab === tab.id
-                        ? "bg-white text-[#0F172A] shadow-xs"
-                        : "text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    <span className="relative inline-flex items-center justify-center">
+                  {
+                    id: "subscribers" as const,
+                    icon: faUsers,
+                    label: "Subscribers",
+                    mobileLabel: "Subscribers",
+                    badge: Math.max(initialSubscriberCount, initialSubscribers.length),
+                  },
+                ].map((tab) => {
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`-mb-px inline-flex flex-1 items-center justify-center gap-2 border-b-2 px-2 pb-3 pt-1 text-xs font-medium transition-colors sm:flex-initial sm:justify-start sm:px-0.5 sm:text-[13px] ${
+                        isActive
+                          ? "border-[#0F172A] font-semibold text-[#0F172A]"
+                          : "border-transparent text-[#64748B] hover:border-slate-300 hover:text-[#0F172A]"
+                      }`}
+                    >
                       <FontAwesomeIcon
                         icon={tab.icon}
-                        className="h-3.5 w-3.5 shrink-0"
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          isActive ? "text-[#0F172A]" : "text-[#94A3B8]"
+                        }`}
                       />
-                      {tab.badge !== null && tab.badge > 0 && (
-                        <span className="font-mono-tabular -top-1.5 -right-2.5 absolute inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#0F172A] px-1 text-[9px] font-bold text-white sm:hidden">
+                      <span className="sm:hidden">{tab.mobileLabel}</span>
+                      <span className="hidden sm:inline">{tab.label}</span>
+                      {tab.badge > 0 && (
+                        <span
+                          className={`font-mono-tabular inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                            isActive
+                              ? "bg-[#0F172A] text-white"
+                              : "bg-slate-100 text-[#475569]"
+                          }`}
+                        >
                           {tab.badge}
                         </span>
                       )}
-                    </span>
-                    <span className="sm:hidden">{tab.mobileLabel}</span>
-                    <span className="hidden sm:inline">{tab.label}</span>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </nav>
             )}
           </div>
@@ -2168,6 +2370,66 @@ export function DashboardClient({
           </div>
         )}
 
+        {(planStatus.isExpiringSoon || planStatus.isExpiredPro) && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950">
+            <span>
+              {planStatus.isExpiredPro ? (
+                <>
+                  <strong>Your Studio Pro plan has ended.</strong> All your
+                  products and media remain safe — renew via Razorpay QR (₹199/mo
+                  or ₹149/mo × 6m) to reactivate Pro themes &amp; 5-media uploads.
+                </>
+              ) : (
+                <>
+                  <strong>
+                    Studio Pro renews in {planStatus.daysRemaining}{" "}
+                    {planStatus.daysRemaining === 1 ? "day" : "days"}.
+                  </strong>{" "}
+                  Since Razorpay QR does not auto-debit, renew anytime and extra
+                  days will be added onto your current expiry.
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => openProUpgradeModal()}
+              className="shrink-0 rounded-xl bg-[#0F172A] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1E293B]"
+            >
+              Renew via Razorpay QR →
+            </button>
+          </div>
+        )}
+
+        {!onboardingMode &&
+          !isPro &&
+          initialSubscriberCount > 0 &&
+          activeTab !== "subscribers" && (
+            <div className="mt-5 flex flex-col justify-between gap-3 rounded-2xl border border-emerald-200/80 bg-emerald-50/70 px-4 py-3 text-xs text-[#0F172A] sm:flex-row sm:items-center">
+              <span className="flex items-center gap-2">
+                <FontAwesomeIcon
+                  icon={faUsers}
+                  className="h-3.5 w-3.5 shrink-0 text-emerald-700"
+                />
+                <span>
+                  <strong>
+                    {initialSubscriberCount === 1
+                      ? "Someone subscribed to your studio!"
+                      : `${initialSubscriberCount} people subscribed to your studio!`}
+                  </strong>{" "}
+                  Upgrade to Studio Pro to know about them and make them your
+                  potential regular customer.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab("subscribers")}
+                className="shrink-0 self-start rounded-lg bg-[#0F172A] px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1E293B] sm:self-auto"
+              >
+                View Subscribers →
+              </button>
+            </div>
+          )}
+
         {!onboardingMode && activeTab === "orders" && (
           <OrdersAnalyticsTab
             orders={orders}
@@ -2197,6 +2459,8 @@ export function DashboardClient({
 
         {!onboardingMode && activeTab === "products" && (
           <ProductsCatalogTab
+            isPro={isPro}
+            onRequestProUpgrade={openProUpgradeModal}
             products={products}
             initialSubscriberCount={initialSubscriberCount}
             productView={productView}
@@ -2225,8 +2489,8 @@ export function DashboardClient({
             setProdImageUrls={setProdImageUrls}
             uploadingProdImg={uploadingProdImg}
             handleProductImgUpload={handleProductImgUpload}
-            prodVideoUrl={prodVideoUrl}
-            setProdVideoUrl={setProdVideoUrl}
+            prodVideoUrls={prodVideoUrls}
+            setProdVideoUrls={setProdVideoUrls}
             uploadingProdVideo={uploadingProdVideo}
             handleProductVideoUpload={handleProductVideoUpload}
             bannerMsg={bannerMsg}
@@ -2251,6 +2515,15 @@ export function DashboardClient({
             setReplyDrafts={setReplyDrafts}
             savingQnaId={savingQnaId}
             handleSaveQnaAnswer={handleSaveQnaAnswer}
+          />
+        )}
+
+        {!onboardingMode && activeTab === "subscribers" && (
+          <SubscribersTab
+            isPro={isPro}
+            subscribers={initialSubscribers}
+            subscriberCount={initialSubscriberCount}
+            onRequestProUpgrade={openProUpgradeModal}
           />
         )}
 
@@ -2339,19 +2612,43 @@ export function DashboardClient({
                   : "rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6 lg:col-span-7"
               }`}
             >
+              {onboardingMode && onboardingStep === 2 && (
+                <div className="-mb-2 flex items-center">
+                  <button
+                    type="button"
+                    aria-label="Back to previous step"
+                    onClick={() => setOnboardingStep(1)}
+                    className="p-1 text-[#475569] transition-colors hover:text-[#0F172A]"
+                  >
+                    <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
               {(!onboardingMode || onboardingStep === 3) && (
               <div className="flex items-start justify-between gap-3 border-b border-slate-200/80 pb-4">
-                <div>
-                  <h2 className="font-display-brief text-xl font-bold text-[#111111] sm:text-2xl">
-                    {onboardingMode
-                      ? "Connect Payments & Details"
-                      : "Storefront & Direct UPI Settings"}
-                  </h2>
-                  <p className="mt-1 text-xs text-[#52525B]">
-                    {onboardingMode
-                      ? "Required to publish your store. Add optional details anytime."
-                      : "Manage your public storefront identity, direct UPI checkout, and theme."}
-                  </p>
+                <div className="flex items-start gap-2.5">
+                  {onboardingMode && onboardingStep === 3 && (
+                    <button
+                      type="button"
+                      aria-label="Back to previous step"
+                      onClick={() => setOnboardingStep(2)}
+                      className="mt-1 shrink-0 p-1 text-[#475569] transition-colors hover:text-[#0F172A]"
+                    >
+                      <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
+                    </button>
+                  )}
+                  <div>
+                    <h2 className="font-display-brief text-xl font-bold text-[#111111] sm:text-2xl">
+                      {onboardingMode
+                        ? "Connect Payments & Details"
+                        : "Storefront & Direct UPI Settings"}
+                    </h2>
+                    <p className="mt-1 text-xs text-[#52525B]">
+                      {onboardingMode
+                        ? "Required to publish your store. Add optional details anytime."
+                        : "Manage your public storefront identity, direct UPI checkout, and theme."}
+                    </p>
+                  </div>
                 </div>
                 {!onboardingMode && (profile ? (
                   <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
@@ -2366,30 +2663,32 @@ export function DashboardClient({
               </div>
               )}
 
-              {/* Clean 2-tab separation in Settings: Studio & Branding vs Payments */}
+              {/* Distinct Inner Form Section Selector: Studio & Branding vs Payments & UPI */}
               {!onboardingMode && (
-                <div className="inline-flex w-full rounded-xl bg-[#F4F4F5] p-1">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab("studio")}
-                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-all ${
                       settingsSubTab === "studio"
-                        ? "bg-white text-[#111111] shadow-2xs"
-                        : "text-[#52525B] hover:text-[#111111]"
+                        ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs"
+                        : "border-slate-200/90 bg-[#FAFAFC] text-[#475569] hover:border-slate-300 hover:bg-white hover:text-[#0F172A]"
                     }`}
                   >
-                    Studio &amp; Branding
+                    <FontAwesomeIcon icon={faSliders} className="h-3.5 w-3.5 shrink-0" />
+                    <span>Studio &amp; Branding</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setSettingsSubTab("payments")}
-                    className={`flex-1 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                    className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-all ${
                       settingsSubTab === "payments"
-                        ? "bg-white text-[#111111] shadow-2xs"
-                        : "text-[#52525B] hover:text-[#111111]"
+                        ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs"
+                        : "border-slate-200/90 bg-[#FAFAFC] text-[#475569] hover:border-slate-300 hover:bg-white hover:text-[#0F172A]"
                     }`}
                   >
-                    Payments &amp; UPI
+                    <FontAwesomeIcon icon={faWallet} className="h-3.5 w-3.5 shrink-0" />
+                    <span>Payments &amp; UPI</span>
                   </button>
                 </div>
               )}
@@ -2467,7 +2766,24 @@ export function DashboardClient({
                     {logoUrl && (
                       <button
                         type="button"
-                        onClick={() => setLogoUrl("")}
+                        onClick={async () => {
+                          setLogoUrl("");
+                          if (profile && !onboardingMode) {
+                            try {
+                              const patchRes = await fetch("/api/seller/profile", {
+                                method: "PATCH",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ logoUrl: "" }),
+                              });
+                              const patchJson = await patchRes.json().catch(() => null);
+                              if (patchRes.ok && patchJson?.ok && patchJson.data?.profile) {
+                                setProfile(patchJson.data.profile);
+                              }
+                            } catch {
+                              // Ignore network errors; form save will still persist removal
+                            }
+                          }
+                        }}
                         className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#52525B] transition hover:bg-slate-50 hover:text-red-600"
                       >
                         Remove
@@ -2872,132 +3188,111 @@ export function DashboardClient({
               {((onboardingMode && onboardingStep === 2) ||
                 (!onboardingMode && settingsSubTab === "studio")) && (
               <>
-                {/* Storefront Theme Picker (Post-setup Studio Settings — extensible registry) */}
+                {/* Storefront Theme Picker (Horizontally scrollable carousel with hidden scrollbar + arrow controls) */}
                 {!onboardingMode && settingsSubTab === "studio" && (
                   <section className="space-y-3 border-t border-slate-200/80 pt-5">
                     <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-[#111111]">
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[#111111]">
                           Storefront Theme
                         </p>
                         <p className="mt-0.5 text-[11px] text-[#52525B]">
-                          Choose how buyers experience your public storefront &amp; product pages.
+                          Applies across your storefront, product pages, orders drawer, and receipts.
                         </p>
                       </div>
-                      <span className="shrink-0 rounded-full bg-[#111111] px-2.5 py-1 text-[10px] font-medium text-white">
-                        {STOREFRONT_TEMPLATE_OPTIONS.find(
-                          (item) => item.id === normalizeStorefrontTemplate(storefrontTemplate)
-                        )?.name || "Minimal Studio"}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="hidden rounded-full bg-[#111111] px-2.5 py-1 text-[10px] font-medium text-white sm:inline-flex">
+                          {STOREFRONT_TEMPLATE_OPTIONS.find(
+                            (item) => item.id === normalizeStorefrontTemplate(storefrontTemplate)
+                          )?.name || "Minimal Studio"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label="Scroll themes left"
+                            onClick={() =>
+                              themeScrollerRef.current?.scrollBy({
+                                left: -280,
+                                behavior: "smooth",
+                              })
+                            }
+                            className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-[#111111] shadow-2xs transition hover:border-slate-300 hover:bg-slate-50 active:scale-95"
+                          >
+                            <FontAwesomeIcon icon={faChevronLeft} className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="Scroll themes right"
+                            onClick={() =>
+                              themeScrollerRef.current?.scrollBy({
+                                left: 280,
+                                behavior: "smooth",
+                              })
+                            }
+                            className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-[#111111] shadow-2xs transition hover:border-slate-300 hover:bg-slate-50 active:scale-95"
+                          >
+                            <FontAwesomeIcon icon={faChevronRight} className="h-2.5 w-2.5" />
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {STOREFRONT_TEMPLATE_OPTIONS.map((theme) => {
+                    <div
+                      ref={themeScrollerRef}
+                      className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                      {[...STOREFRONT_TEMPLATE_OPTIONS]
+                        .sort(
+                          (a, b) =>
+                            Number(isFreeStorefrontTheme(b.id)) -
+                            Number(isFreeStorefrontTheme(a.id))
+                        )
+                        .map((theme) => {
                         const isSelected =
                           normalizeStorefrontTemplate(storefrontTemplate) === theme.id;
-                        const pv = theme.preview;
-                        const label = businessName.trim() || "Your Studio";
-                        const initial = label.charAt(0).toUpperCase();
+                        const lockedForFree =
+                          !isPro && !isFreeStorefrontTheme(theme.id);
 
                         return (
                           <button
                             key={theme.id}
                             type="button"
-                            onClick={() => setStorefrontTemplate(theme.id)}
-                            className={`group flex flex-col overflow-hidden rounded-xl border p-2.5 text-left transition-all ${
+                            onClick={() => {
+                              if (lockedForFree) {
+                                openProUpgradeModal(
+                                  `"${theme.name}" is part of Studio Pro. Upgrade for ₹199/mo (or ₹149/mo × 6 months) to unlock all 9 storefront themes.`
+                                );
+                                return;
+                              }
+                              setStorefrontTemplate(theme.id);
+                            }}
+                            className={`group flex w-[264px] shrink-0 snap-start flex-col overflow-hidden rounded-xl border p-2.5 text-left transition-all sm:w-[280px] ${
                               isSelected
                                 ? "border-[#111111] bg-white shadow-sm ring-2 ring-[#111111]/15"
                                 : "border-slate-200 bg-white hover:border-slate-300 hover:shadow-xs"
                             }`}
                           >
-                            {/* Pure-CSS Miniature Storefront Wireframe */}
-                            <div
-                              style={{ backgroundColor: pv.canvasBg }}
-                              className="mb-2.5 flex h-[118px] flex-col justify-between overflow-hidden rounded-lg border border-slate-200/80 p-2.5"
-                            >
-                              {/* Mini Header */}
-                              <div
-                                style={{
-                                  backgroundColor: pv.headerBg,
-                                  borderColor: pv.headerBorder,
-                                }}
-                                className="flex items-center justify-between gap-1.5 rounded-md border px-2 py-1"
-                              >
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span
-                                    style={{
-                                      backgroundColor: pv.brandBg,
-                                      color: pv.brandText,
-                                    }}
-                                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[7px] font-bold"
-                                  >
-                                    {initial}
-                                  </span>
-                                  <span
-                                    style={{ color: "#111111" }}
-                                    className={`truncate text-[9px] font-semibold ${
-                                      pv.serifTitle
-                                        ? "font-serif"
-                                        : pv.uppercaseTitle
-                                          ? "uppercase tracking-wider"
-                                          : ""
-                                    }`}
-                                  >
-                                    {label}
-                                  </span>
-                                </div>
-                                <span
-                                  style={{
-                                    backgroundColor: pv.pillBg,
-                                    color: pv.pillText,
-                                  }}
-                                  className="shrink-0 rounded-full px-1.5 py-0.5 text-[7px] font-semibold"
-                                >
-                                  {theme.tagline.split(" ")[0]}
+                            <div className="relative mb-2.5 aspect-[16/9] w-full overflow-hidden rounded-lg border border-slate-200/80 bg-[#F4F4F5]">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={theme.previewImage}
+                                alt={`${theme.name} storefront preview`}
+                                loading="lazy"
+                                className="h-full w-full object-cover object-top transition-transform duration-500 group-hover:scale-[1.03]"
+                              />
+                              {lockedForFree && (
+                                <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#0F172A]/90 px-2 py-0.5 text-[9.5px] font-semibold text-amber-300 backdrop-blur-xs">
+                                  <FontAwesomeIcon icon={faLock} className="h-2.5 w-2.5" />
+                                  Studio Pro
                                 </span>
-                              </div>
-
-                              {/* Mini 3-Card Product Row */}
-                              <div className="grid grid-cols-3 gap-1.5">
-                                {[0, 1, 2].map((idx) => (
-                                  <div
-                                    key={idx}
-                                    style={{
-                                      backgroundColor: pv.cardBg,
-                                      borderColor: pv.cardBorder,
-                                      borderRadius: pv.cardRadius,
-                                      boxShadow: pv.cardShadow,
-                                    }}
-                                    className="overflow-hidden border p-1"
-                                  >
-                                    <div
-                                      style={{ backgroundColor: pv.imageWellBg }}
-                                      className="mb-1 h-8 w-full rounded-sm"
-                                    />
-                                    <div className="h-1 w-3/4 rounded-full bg-slate-800/75" />
-                                    <div className="mt-1 flex items-center justify-between">
-                                      <span className="h-1 w-1/3 rounded-full bg-slate-500/70" />
-                                      <span
-                                        style={{
-                                          backgroundColor: pv.ctaBg,
-                                          color: pv.ctaText,
-                                          borderColor: pv.cardBorder,
-                                        }}
-                                        className="rounded border px-1 text-[6px] font-bold"
-                                      >
-                                        +
-                                      </span>
-                                    </div>
-                                  </div>
-                                ))}
-                              </div>
+                              )}
                             </div>
 
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-xs font-semibold text-[#111111]">
                                 {theme.name}
                               </span>
-                              {isSelected && (
+                              {isSelected ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-medium text-white">
                                   <FontAwesomeIcon
                                     icon={faCheck}
@@ -3005,9 +3300,13 @@ export function DashboardClient({
                                   />
                                   Active
                                 </span>
+                              ) : (
+                                <span className="truncate rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[9.5px] font-medium text-[#52525B]">
+                                  {theme.layoutBadge}
+                                </span>
                               )}
                             </div>
-                            <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-[#52525B]">
+                            <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#52525B]">
                               {theme.description}
                             </p>
                           </button>
@@ -3017,57 +3316,76 @@ export function DashboardClient({
                   </section>
                 )}
 
-              {/* Default Delivery Type Toggle */}
-              <div className="space-y-1.5 border-t border-slate-200/80 pt-5">
+              {/* Default Delivery Type — Radio Group */}
+              <fieldset className="space-y-2.5 border-t border-slate-200/80 pt-5">
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold text-[#111111]">
+                  <legend className="text-xs font-semibold text-[#111111]">
                     Default Delivery Type
-                  </label>
+                  </legend>
                   <span className="text-[11px] text-[#52525B]">
                     Pre-selected for new products
                   </span>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200/80 bg-[#F4F4F5] p-1">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {[
                     {
                       value: "PHYSICAL" as const,
                       label: "Deliverable",
+                      hint: "Ship to buyer",
                     },
                     {
                       value: "PICKUP" as const,
                       label: "Store Pickup",
+                      hint: "Collect at stall",
                     },
                     {
                       value: "BOTH" as const,
                       label: "Both",
+                      hint: "Buyer chooses",
                     },
-                  ].map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        setDefaultDeliveryType(opt.value);
-                        if (!editingProductId) {
-                          setProdType(
-                            opt.value === "PICKUP"
-                              ? "PICKUP"
-                              : opt.value === "BOTH"
-                                ? "BOTH"
-                                : "PHYSICAL"
-                          );
-                        }
-                      }}
-                      className={`h-9 rounded-lg px-2 text-xs font-medium transition-all ${
-                        defaultDeliveryType === opt.value
-                          ? "bg-white font-semibold text-[#111111] shadow-xs ring-1 ring-slate-200/80"
-                          : "text-[#52525B] hover:bg-white/60 hover:text-[#111111]"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+                  ].map((opt) => {
+                    const checked = defaultDeliveryType === opt.value;
+                    return (
+                      <label
+                        key={opt.value}
+                        className={`flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all ${
+                          checked
+                            ? "border-[#111111] bg-[#FAFAFA] ring-1 ring-[#111111]/10"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="defaultDeliveryType"
+                          value={opt.value}
+                          checked={checked}
+                          onChange={() => {
+                            setDefaultDeliveryType(opt.value);
+                            if (!editingProductId) {
+                              setProdType(
+                                opt.value === "PICKUP"
+                                  ? "PICKUP"
+                                  : opt.value === "BOTH"
+                                    ? "BOTH"
+                                    : "PHYSICAL"
+                              );
+                            }
+                          }}
+                          className="h-4 w-4 shrink-0 accent-[#111111]"
+                        />
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-xs font-semibold text-[#111111]">
+                            {opt.label}
+                          </span>
+                          <span className="block text-[10.5px] text-[#52525B]">
+                            {opt.hint}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
-              </div>
+              </fieldset>
 
               {/* Section 3: Optional Storefront Details (Collapsible, open by default) */}
               <div className="border-t border-slate-200/80 pt-5">
@@ -3168,79 +3486,134 @@ export function DashboardClient({
                           disabled={locatingShop}
                           onClick={async () => {
                             setLocationNotice(null);
-                            if (typeof window !== "undefined" && !window.isSecureContext) {
+                            setLocatingShop(true);
+
+                            const applyCoordinates = async (
+                              latRaw: number,
+                              lngRaw: number,
+                              fallbackLabel?: string,
+                              approximate = false
+                            ) => {
+                              const lat = Number(latRaw.toFixed(6));
+                              const lng = Number(lngRaw.toFixed(6));
+                              setShopMapUrl(`https://www.google.com/maps?q=${lat},${lng}`);
+                              let resolvedLabel = fallbackLabel || "";
+                              if (!resolvedLabel) {
+                                try {
+                                  const res = await fetch(
+                                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
+                                    {
+                                      headers: { Accept: "application/json" },
+                                      signal: AbortSignal.timeout(3500),
+                                    }
+                                  );
+                                  const data = await res.json().catch(() => null);
+                                  if (data?.display_name) {
+                                    resolvedLabel = String(data.display_name).slice(0, 220);
+                                  }
+                                } catch {
+                                  // Ignore reverse-geocode timeout
+                                }
+                              }
+                              if (resolvedLabel) {
+                                setShopLocation(resolvedLabel.slice(0, 220));
+                              } else if (!shopLocation.trim()) {
+                                setShopLocation(`${lat}, ${lng}`);
+                              }
+                              setLocatingShop(false);
                               setLocationNotice({
-                                tone: "err",
-                                text: "Location requires HTTPS or localhost. Please paste your address or Maps link.",
+                                tone: "ok",
+                                text: approximate
+                                  ? "Approximate city location filled — refine your street or stall name below if needed."
+                                  : "Location detected and Google Maps pin added.",
                               });
+                            };
+
+                            const tryServerIpFallback = async () => {
+                              try {
+                                const res = await fetch("/api/seller/locate", {
+                                  cache: "no-store",
+                                  signal: AbortSignal.timeout(4500),
+                                });
+                                const json = await res.json().catch(() => null);
+                                if (res.ok && json?.ok && json.data) {
+                                  await applyCoordinates(
+                                    Number(json.data.lat),
+                                    Number(json.data.lng),
+                                    String(json.data.label || ""),
+                                    true
+                                  );
+                                  return true;
+                                }
+                              } catch {
+                                // Fall through to friendly manual prompt
+                              }
+                              return false;
+                            };
+
+                            if (
+                              typeof window === "undefined" ||
+                              !window.isSecureContext ||
+                              typeof navigator === "undefined" ||
+                              !navigator.geolocation
+                            ) {
+                              const recovered = await tryServerIpFallback();
+                              if (!recovered) {
+                                setLocatingShop(false);
+                                setLocationNotice({
+                                  tone: "err",
+                                  text: "Could not detect device location. Simply type your shop address or city below.",
+                                });
+                              }
                               return;
                             }
-                            if (typeof navigator === "undefined" || !navigator.geolocation) {
-                              setLocationNotice({
-                                tone: "err",
-                                text: "Location is not supported by this browser.",
-                              });
-                              return;
-                            }
+
                             if (navigator.permissions?.query) {
                               try {
                                 const perm = await navigator.permissions.query({
                                   name: "geolocation",
                                 });
                                 if (perm.state === "denied") {
+                                  setLocatingShop(false);
                                   setLocationNotice({
                                     tone: "err",
-                                    text: "Location is blocked in your browser. Allow Location in site settings (lock icon) or paste your Maps link.",
+                                    text: "Browser location permission is blocked. Allow Location in site settings or type your address below.",
                                   });
                                   return;
                                 }
                               } catch {
-                                // Ignore permissions API errors and proceed to getCurrentPosition
+                                // Ignore permissions API quirks
                               }
                             }
-                            setLocatingShop(true);
+
                             navigator.geolocation.getCurrentPosition(
-                              async (pos) => {
-                                const lat = Number(pos.coords.latitude.toFixed(6));
-                                const lng = Number(pos.coords.longitude.toFixed(6));
-                                setShopMapUrl(`https://www.google.com/maps?q=${lat},${lng}`);
-                                try {
-                                  const res = await fetch(
-                                    `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`,
-                                    { headers: { Accept: "application/json" } }
-                                  );
-                                  const data = await res.json().catch(() => null);
-                                  if (data?.display_name) {
-                                    setShopLocation(String(data.display_name).slice(0, 220));
-                                  } else if (!shopLocation.trim()) {
-                                    setShopLocation(`${lat}, ${lng}`);
-                                  }
-                                } catch {
-                                  if (!shopLocation.trim()) {
-                                    setShopLocation(`${lat}, ${lng}`);
-                                  }
-                                } finally {
-                                  setLocatingShop(false);
-                                  setLocationNotice({
-                                    tone: "ok",
-                                    text: "Location detected and Maps link added.",
-                                  });
-                                }
+                              (pos) => {
+                                void applyCoordinates(
+                                  pos.coords.latitude,
+                                  pos.coords.longitude,
+                                  undefined,
+                                  false
+                                );
                               },
-                              (err) => {
+                              async (err) => {
+                                if (err.code !== err.PERMISSION_DENIED) {
+                                  const recovered = await tryServerIpFallback();
+                                  if (recovered) return;
+                                }
                                 setLocatingShop(false);
-                                const msg =
-                                  err.code === err.PERMISSION_DENIED
-                                    ? "Location permission denied. Allow Location in browser site settings or paste your address manually."
-                                    : err.code === err.TIMEOUT
-                                      ? "Location request timed out. Try again or paste your address manually."
-                                      : "Location unavailable on this device. Paste your address or Maps link manually.";
                                 setLocationNotice({
                                   tone: "err",
-                                  text: msg,
+                                  text:
+                                    err.code === err.PERMISSION_DENIED
+                                      ? "Location permission denied. Allow Location in browser site settings or type your address below."
+                                      : "Device GPS timed out — simply type your city or shop address below (Maps link is created automatically).",
                                 });
                               },
-                              { enableHighAccuracy: true, timeout: 10000 }
+                              {
+                                enableHighAccuracy: false,
+                                timeout: 4500,
+                                maximumAge: 600000,
+                              }
                             );
                           }}
                           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-[#111111] transition-colors hover:bg-slate-50 disabled:opacity-50"
@@ -3291,44 +3664,71 @@ export function DashboardClient({
                         </div>
 
                         <div className="min-w-0">
-                          <div className="mb-1.5 flex items-center justify-between gap-2">
-                            <label className="text-xs font-medium text-[#3F3F46]">
-                              Google Maps Link
-                            </label>
-                            {shopMapUrl.trim() && (
-                              <span
-                                className={`text-[11px] font-semibold ${
-                                  isValidGoogleMapsUrl(shopMapUrl)
-                                    ? "text-emerald-700"
-                                    : "text-red-600"
-                                }`}
-                              >
-                                {isValidGoogleMapsUrl(shopMapUrl)
-                                  ? "✓ Valid Maps URL"
-                                  : "Use Google Maps link"}
-                              </span>
-                            )}
-                          </div>
-                          <div
-                            className={`flex h-10 items-center gap-2.5 rounded-xl border bg-white px-3 transition-colors focus-within:ring-2 ${
-                              shopMapUrl.trim() && !isValidGoogleMapsUrl(shopMapUrl)
-                                ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/15"
-                                : "border-slate-200 focus-within:border-[#0F172A] focus-within:ring-[#0F172A]/10"
-                            }`}
-                          >
-                            <FontAwesomeIcon
-                              icon={faLink}
-                              className="h-3.5 w-3.5 shrink-0 text-[#475569]"
-                            />
-                            <input
-                              type="url"
-                              maxLength={300}
-                              value={shopMapUrl}
-                              onChange={(e) => setShopMapUrl(e.target.value)}
-                              placeholder="https://maps.app.goo.gl/..."
-                              className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
-                            />
-                          </div>
+                          {(() => {
+                            const normalizedPreview = shopMapUrl.trim()
+                              ? normalizeGoogleMapsInput(shopMapUrl)
+                              : "";
+                            const mapInputValid =
+                              !normalizedPreview || isValidGoogleMapsUrl(normalizedPreview);
+                            return (
+                              <>
+                                <div className="mb-1.5 flex items-center justify-between gap-2">
+                                  <label className="text-xs font-medium text-[#3F3F46]">
+                                    Google Maps Link{" "}
+                                    <span className="font-normal text-[#64748B]">
+                                      (Optional)
+                                    </span>
+                                  </label>
+                                  {shopMapUrl.trim() && (
+                                    <span
+                                      className={`text-[11px] font-semibold ${
+                                        mapInputValid
+                                          ? "text-emerald-700"
+                                          : "text-red-600"
+                                      }`}
+                                    >
+                                      {mapInputValid
+                                        ? isValidGoogleMapsUrl(shopMapUrl)
+                                          ? "✓ Valid Maps URL"
+                                          : "✓ Auto-linked to Maps"
+                                        : "Use a place name or Google Maps URL"}
+                                    </span>
+                                  )}
+                                </div>
+                                <div
+                                  className={`flex h-10 items-center gap-2.5 rounded-xl border bg-white px-3 transition-colors focus-within:ring-2 ${
+                                    shopMapUrl.trim() && !mapInputValid
+                                      ? "border-red-300 focus-within:border-red-500 focus-within:ring-red-500/15"
+                                      : "border-slate-200 focus-within:border-[#0F172A] focus-within:ring-[#0F172A]/10"
+                                  }`}
+                                >
+                                  <FontAwesomeIcon
+                                    icon={faLink}
+                                    className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                                  />
+                                  <input
+                                    type="text"
+                                    maxLength={300}
+                                    value={shopMapUrl}
+                                    onChange={(e) => setShopMapUrl(e.target.value)}
+                                    onBlur={() => {
+                                      const raw = shopMapUrl.trim();
+                                      if (!raw) return;
+                                      if (!shopLocation.trim() && isPlainLocationText(raw)) {
+                                        setShopLocation(raw.slice(0, 220));
+                                      }
+                                      const normalized = normalizeGoogleMapsInput(raw);
+                                      if (isValidGoogleMapsUrl(normalized)) {
+                                        setShopMapUrl(normalized);
+                                      }
+                                    }}
+                                    placeholder="Paste Maps link or type area name"
+                                    className="min-w-0 flex-1 bg-transparent text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none"
+                                  />
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -3463,20 +3863,12 @@ export function DashboardClient({
               )}
 
               {onboardingMode ? (
-                <div className="flex w-full items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setOnboardingStep(onboardingStep === 3 ? 2 : 1)}
-                    className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#111111] transition-colors hover:bg-slate-50"
-                  >
-                    <FontAwesomeIcon icon={faArrowLeft} className="h-3 w-3" />
-                    <span>Back</span>
-                  </button>
+                <div className="w-full">
                   {onboardingStep === 2 ? (
                     <button
                       type="button"
                       onClick={handleAdvanceFromStudioSetup}
-                      className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99]"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99]"
                     >
                       Continue to Payments →
                     </button>
@@ -3484,7 +3876,7 @@ export function DashboardClient({
                     <button
                       type="submit"
                       disabled={savingProfile || uploadingQr || uploadingLogo}
-                      className="flex h-11 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99] disabled:opacity-50"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white transition-all hover:bg-black active:scale-[0.99] disabled:opacity-50"
                     >
                       {savingProfile ? (
                         <FontAwesomeIcon icon={faCircleNotch} className="h-4 w-4 animate-spin" />
@@ -3594,25 +3986,31 @@ export function DashboardClient({
                   className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs"
                 >
                 <div className="relative flex flex-col items-center justify-center px-5 pt-6 pb-4 text-center">
+                  {onboardingMode && onboardingStep === 4 && (
+                    <button
+                      type="button"
+                      aria-label="Back to payments"
+                      onClick={() => setOnboardingStep(3)}
+                      className="absolute left-4 top-4 p-1 text-[#475569] transition-colors hover:text-[#0F172A]"
+                    >
+                      <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
+                    </button>
+                  )}
                   {telegramConnected && (
                     <span className="absolute right-4 top-4 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-600/20">
-                      {telegramChats.length === 1
-                        ? "Linked"
-                        : `${telegramChats.length} linked`}
+                      Linked
                     </span>
                   )}
-                  <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#229ED9]/10 ring-1 ring-[#229ED9]/20">
-                    <FontAwesomeIcon
-                      icon={faTelegram}
-                      className="h-8 w-8 text-[#229ED9]"
-                    />
-                  </span>
+                  <FontAwesomeIcon
+                    icon={faTelegram}
+                    className="h-12 w-12 text-[#229ED9]"
+                  />
                   <h2 className="font-display-brief mt-3 text-base font-bold text-[#0F172A]">
                     {telegramConnected ? "Telegram Connected" : "Connect Telegram Bot"}
                   </h2>
                   <p className="mt-1 text-xs text-[#475569]">
                     {telegramConnected
-                      ? `Order alerts, /stock & reports (${telegramChats.length}/${MAX_TELEGRAM_CHATS_PER_SELLER})`
+                      ? "Order alerts, /stock & daily analytics"
                       : "1-tap order alerts, /stock & monthly income"}
                   </p>
                 </div>
@@ -3884,14 +4282,22 @@ export function DashboardClient({
                             })}
 
                             <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200/80 pt-2.5 text-[11px] text-[#475569]">
-                              <span className="font-medium">Commands:</span>
-                              {(["/pending", "/stock", "/today", "/analytics"] as const).map((cmd) => (
-                                <code
-                                  key={cmd}
-                                  className="rounded-md bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#0F172A]"
+                              <span className="font-medium">Console:</span>
+                              {(
+                                [
+                                  { cmd: "/start", hint: "Open interactive menu" },
+                                  { cmd: "/exit", hint: "Close session" },
+                                ] as const
+                              ).map((item) => (
+                                <span
+                                  key={item.cmd}
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] text-[#334155]"
                                 >
-                                  {cmd}
-                                </code>
+                                  <code className="font-mono font-semibold text-[#0F172A]">
+                                    {item.cmd}
+                                  </code>
+                                  <span>· {item.hint}</span>
+                                </span>
                               ))}
                             </div>
                           </div>
@@ -3903,7 +4309,7 @@ export function DashboardClient({
               </div>
 
               {onboardingMode && onboardingStep === 4 && (
-                <div className="space-y-2.5">
+                <div>
                   <button
                     type="button"
                     onClick={handleLaunchStudio}
@@ -3911,13 +4317,6 @@ export function DashboardClient({
                   >
                     <span>Launch My Studio</span>
                     <span aria-hidden="true">✦</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setOnboardingStep(3)}
-                    className="w-full py-1.5 text-center text-xs font-medium text-[#64748B] hover:text-[#0F172A] hover:underline"
-                  >
-                    ← Back to Payments
                   </button>
                 </div>
               )}
@@ -4035,6 +4434,12 @@ export function DashboardClient({
           if (!uploadingLogo) setPendingLogoFile(null);
         }}
         onApply={handleUploadCroppedLogo}
+      />
+      <StudioProUpgradeModal
+        open={upgradeModalOpen}
+        onClose={() => setUpgradeModalOpen(false)}
+        profile={profile}
+        reasonHint={upgradeReasonHint}
       />
     </div>
   );

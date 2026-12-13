@@ -335,3 +335,111 @@ export async function sendSellerEmailOtpEmail(params: {
     html,
   });
 }
+
+export async function sendSubscriptionSubmittedAdminEmail(params: {
+  to: string;
+  businessName: string;
+  sellerEmail: string;
+  sellerSlug: string;
+  cycleLabel: string;
+  amountInr: number;
+  utrNumber: string;
+}): Promise<boolean> {
+  const adminUrl = `${env.appUrl}/admin/reports`;
+  const html = renderModernBriefEmailLayout(
+    `Studio Pro Payment Submitted — ${params.businessName}`,
+    `<p style="color:#0F172A;"><strong style="color:#0F172A;">${escapeHtml(params.businessName)}</strong> (${escapeHtml(params.sellerEmail)}) submitted a Razorpay QR payment for <strong style="color:#0F172A;">Studio Pro (${escapeHtml(params.cycleLabel)})</strong>.</p>
+     <div style="border-radius:12px;background:#F8FAFC;padding:14px;margin:14px 0;color:#0F172A;">
+       <div><strong>Amount:</strong> ${formatInr(params.amountInr)}</div>
+       <div style="margin-top:4px;"><strong>UTR:</strong> <code>${escapeHtml(params.utrNumber)}</code></div>
+       <div style="margin-top:4px;"><strong>Store:</strong> /gloombook/${escapeHtml(params.sellerSlug)}</div>
+     </div>
+     <p><a href="${adminUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:500;font-size:14px;">Review &amp; Activate in Admin →</a></p>`
+  );
+
+  return safeSendEmail({
+    to: params.to,
+    subject: `[Pro Upgrade] ${params.businessName} · ${formatInr(params.amountInr)} · UTR ${params.utrNumber}`,
+    html,
+  });
+}
+
+export async function sendSubscriptionApprovedEmail(params: {
+  to: string;
+  businessName: string;
+  cycleLabel: string;
+  amountInr: number;
+  expiresAtFormatted: string;
+}): Promise<boolean> {
+  const studioUrl = `${env.appUrl}/dashboard`;
+  const html = renderModernBriefEmailLayout(
+    `Studio Pro Activated — ${params.businessName}`,
+    `<p style="color:#0F172A;">Your <strong style="color:#0F172A;">Gloombook Studio Pro (${escapeHtml(params.cycleLabel)})</strong> payment of <strong>${formatInr(params.amountInr)}</strong> has been verified.</p>
+     <div style="border-radius:12px;background:#ECFDF5;border:1px solid #A7F3D0;padding:14px;margin:14px 0;color:#065F46;">
+       <strong>Active Until:</strong> ${escapeHtml(params.expiresAtFormatted)} IST
+     </div>
+     <p style="color:#475569;">All 9 storefront themes, unlimited products, up to 5 photos/videos per product, daily Telegram trend graphs, Live QR buyer pings, and Customer Directory are now unlocked.</p>
+     <p><a href="${studioUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:500;font-size:14px;">Open Seller Studio →</a></p>`
+  );
+
+  return safeSendEmail({
+    to: params.to,
+    subject: `Studio Pro Activated for ${params.businessName}`,
+    html,
+  });
+}
+
+export async function sendSubscriptionRejectedEmail(params: {
+  to: string;
+  businessName: string;
+  amountInr: number;
+  utrNumber: string;
+  reason?: string | null;
+}): Promise<boolean> {
+  const renewUrl = `${env.appUrl}/dashboard?upgrade=pro`;
+  const html = renderModernBriefEmailLayout(
+    `Studio Pro Payment Could Not Be Verified`,
+    `<p style="color:#0F172A;">We could not verify a Razorpay QR credit matching UTR <code>${escapeHtml(params.utrNumber)}</code> (${formatInr(params.amountInr)}) for <strong style="color:#0F172A;">${escapeHtml(params.businessName)}</strong>.</p>
+     ${params.reason ? `<p style="color:#B91C1C;"><strong>Note:</strong> ${escapeHtml(params.reason)}</p>` : ""}
+     <p style="color:#475569;">Please verify the 12-digit UTR on your UPI statement and re-submit your payment screenshot in Seller Studio.</p>
+     <p><a href="${renewUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:500;font-size:14px;">Re-submit Payment Proof →</a></p>`
+  );
+
+  return safeSendEmail({
+    to: params.to,
+    subject: `Action Needed: Studio Pro payment verification (${params.businessName})`,
+    html,
+  });
+}
+
+export async function sendSubscriptionExpiryReminderEmail(params: {
+  to: string;
+  businessName: string;
+  daysLeft: number;
+  expiresAtFormatted: string;
+}): Promise<boolean> {
+  const renewUrl = `${env.appUrl}/dashboard?billing=renew`;
+  const isExpired = params.daysLeft <= 0;
+  const heading = isExpired
+    ? `Studio Pro Ended — Renew Anytime (${params.businessName})`
+    : `Studio Pro Renews in ${params.daysLeft} ${params.daysLeft === 1 ? "Day" : "Days"}`;
+
+  const html = renderModernBriefEmailLayout(
+    heading,
+    `<p style="color:#0F172A;">${
+      isExpired
+        ? `Your <strong style="color:#0F172A;">Studio Pro</strong> plan for <strong style="color:#0F172A;">${escapeHtml(params.businessName)}</strong> ended on <strong>${escapeHtml(params.expiresAtFormatted)} IST</strong>.`
+        : `Since Razorpay QR payments do not auto-debit, this is a friendly reminder that your <strong style="color:#0F172A;">Studio Pro</strong> plan for <strong style="color:#0F172A;">${escapeHtml(params.businessName)}</strong> ends on <strong>${escapeHtml(params.expiresAtFormatted)} IST</strong>.`
+    }</p>
+     <p style="color:#475569;">Your products, media, and orders remain completely safe. Renew via Razorpay QR for <strong>₹199/month</strong> — or <strong>₹149/month (₹894 for 6 months)</strong> to keep all 9 themes, 5-media galleries, and team Telegram features active without interruption.</p>
+     <p><a href="${renewUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:500;font-size:14px;">Renew Studio Pro via Razorpay QR →</a></p>`
+  );
+
+  return safeSendEmail({
+    to: params.to,
+    subject: isExpired
+      ? `Your Studio Pro plan has ended — ${params.businessName}`
+      : `Reminder: Studio Pro expires in ${params.daysLeft} ${params.daysLeft === 1 ? "day" : "days"} (${params.businessName})`,
+    html,
+  });
+}

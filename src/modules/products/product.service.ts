@@ -1,11 +1,17 @@
 import { randomUUID } from "crypto";
 import { CACHE_TTLS } from "@/config/constants";
+import { isSellerProActive, PLAN_LIMITS } from "@/config/plans";
 import { cacheDel, cacheKeys, withCache } from "@/lib/cache/upstash";
 import { AppError } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { notifyStoreSubscribersOfNewProduct } from "@/lib/notifications/push";
 import { touchSellerPresence } from "@/modules/sellers/seller.service";
-import { productInputSchema, type Product, type SellerProfile } from "@/types/domain";
+import {
+  productInputBaseSchema,
+  productInputSchema,
+  type Product,
+  type SellerProfile,
+} from "@/types/domain";
 
 export async function listSellerProducts(
   sellerId: string,
@@ -56,14 +62,74 @@ export async function createProduct(
     );
   }
 
+  const seller = sellerSnap.data() as SellerProfile;
+  const isPro = isSellerProActive(seller);
+
+  if (!isPro) {
+    const existingSnap = await db
+      .collection("sellers")
+      .doc(sellerId)
+      .collection("products")
+      .get();
+    if (existingSnap.size >= PLAN_LIMITS.FREE.maxProducts) {
+      throw new AppError(
+        "FORBIDDEN",
+        `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for unlimited products.`,
+        403
+      );
+    }
+  }
+
+  const rawImages =
+    input.imageUrls !== undefined
+      ? input.imageUrls.filter(Boolean)
+      : input.imageUrl
+        ? [input.imageUrl]
+        : [];
+  const rawVideos =
+    input.videoUrls !== undefined
+      ? input.videoUrls.filter(Boolean)
+      : input.videoUrl
+        ? [input.videoUrl]
+        : [];
+
+  if (!isPro) {
+    if (rawVideos.length > 0) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Product videos are included in Studio Pro. Upgrade to add up to 5 photos or videos per product.",
+        403
+      );
+    }
+    if (rawImages.length > PLAN_LIMITS.FREE.maxMediaPerProduct) {
+      throw new AppError(
+        "FORBIDDEN",
+        "Starter plan supports 1 photo per product. Upgrade to Studio Pro for up to 5 photos & videos.",
+        403
+      );
+    }
+  }
+
+  const maxMedia = isPro
+    ? PLAN_LIMITS.PRO.maxMediaPerProduct
+    : PLAN_LIMITS.FREE.maxMediaPerProduct;
+  const gallery = rawImages.slice(0, maxMedia);
+  const videos = isPro
+    ? rawVideos.slice(0, Math.max(0, maxMedia - gallery.length))
+    : [];
+
+  if (gallery.length + videos.length < 1) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      "Upload at least 1 product photo or video.",
+      422
+    );
+  }
+
   const nowIso = new Date().toISOString();
   const id = randomUUID();
   const effectiveInStock =
     input.inStock && (input.stockCount === null || input.stockCount > 0);
-  const gallery =
-    input.imageUrls && input.imageUrls.length > 0
-      ? input.imageUrls.slice(0, 3)
-      : [input.imageUrl];
 
   const cleanVariants =
     input.variants && input.variants.length > 0
@@ -76,9 +142,9 @@ export async function createProduct(
     title: input.title,
     description: input.description,
     priceInr: input.priceInr,
-    imageUrl: gallery[0]!,
+    imageUrl: gallery[0] || "",
     imageUrls: gallery,
-    ...(input.videoUrl ? { videoUrl: input.videoUrl } : {}),
+    ...(videos[0] ? { videoUrl: videos[0], videoUrls: videos } : {}),
     productType: input.productType,
     ...(cleanVariants ? { variants: cleanVariants } : {}),
     inStock: effectiveInStock,
@@ -99,8 +165,7 @@ export async function createProduct(
     touchSellerPresence(sellerId),
   ]);
 
-  if (effectiveInStock) {
-    const seller = sellerSnap.data() as SellerProfile;
+  if (effectiveInStock && isPro) {
     await notifyStoreSubscribersOfNewProduct({
       seller: {
         id: seller.id,
@@ -120,20 +185,24 @@ export async function updateProduct(
   productId: string,
   rawInput: unknown
 ): Promise<Product> {
-  const input = productInputSchema.partial().parse(rawInput);
+  const input = productInputBaseSchema.partial().parse(rawInput);
   const db = getAdminDb();
-  const productRef = db
-    .collection("sellers")
-    .doc(sellerId)
-    .collection("products")
-    .doc(productId);
+  const sellerRef = db.collection("sellers").doc(sellerId);
+  const productRef = sellerRef.collection("products").doc(productId);
 
   const updated = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(productRef);
+    const [sellerSnap, snap] = await Promise.all([
+      tx.get(sellerRef),
+      tx.get(productRef),
+    ]);
     if (!snap.exists) {
       throw new AppError("NOT_FOUND", "Product not found in your catalog.", 404);
     }
 
+    const seller = sellerSnap.exists
+      ? (sellerSnap.data() as SellerProfile)
+      : null;
+    const isPro = isSellerProActive(seller);
     const existing = snap.data() as Product;
     const nextStockCount =
       input.stockCount !== undefined ? input.stockCount : existing.stockCount;
@@ -143,27 +212,85 @@ export async function updateProduct(
     const effectiveInStock =
       requestedInStock && (nextStockCount === null || nextStockCount > 0);
 
-    const nextGallery =
-      input.imageUrls && input.imageUrls.length > 0
-        ? input.imageUrls.slice(0, 3)
+    const existingImages =
+      existing.imageUrls && existing.imageUrls.length > 0
+        ? existing.imageUrls.filter(Boolean)
+        : existing.imageUrl
+          ? [existing.imageUrl]
+          : [];
+    const existingVideos =
+      existing.videoUrls && existing.videoUrls.length > 0
+        ? existing.videoUrls.filter(Boolean)
+        : existing.videoUrl
+          ? [existing.videoUrl]
+          : [];
+
+    const nextImages =
+      input.imageUrls !== undefined
+        ? input.imageUrls.filter(Boolean)
         : input.imageUrl !== undefined
-          ? [input.imageUrl]
-          : existing.imageUrls && existing.imageUrls.length > 0
-            ? existing.imageUrls
-            : [existing.imageUrl];
+          ? input.imageUrl
+            ? [input.imageUrl]
+            : []
+          : existingImages;
+
+    const nextVideos =
+      input.videoUrls !== undefined
+        ? input.videoUrls.filter(Boolean)
+        : input.videoUrl !== undefined
+          ? input.videoUrl
+            ? [input.videoUrl]
+            : []
+          : existingVideos;
+
+    const mediaChanged =
+      input.imageUrls !== undefined ||
+      input.imageUrl !== undefined ||
+      input.videoUrls !== undefined ||
+      input.videoUrl !== undefined;
+
+    if (mediaChanged) {
+      if (!isPro) {
+        if (nextVideos.length > 0) {
+          throw new AppError(
+            "FORBIDDEN",
+            "Product videos require Studio Pro. Upgrade to add up to 5 photos or videos per product.",
+            403
+          );
+        }
+        if (nextImages.length > PLAN_LIMITS.FREE.maxMediaPerProduct) {
+          throw new AppError(
+            "FORBIDDEN",
+            "Starter plan supports 1 photo per product. Upgrade to Studio Pro for up to 5 photos & videos.",
+            403
+          );
+        }
+      }
+      if (nextImages.length + nextVideos.length < 1) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "Keep at least 1 product photo or video.",
+          422
+        );
+      }
+      if (nextImages.length + nextVideos.length > PLAN_LIMITS.PRO.maxMediaPerProduct) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          "Maximum 5 media items (photos + videos combined) allowed per product.",
+          422
+        );
+      }
+    }
 
     const merged: Product = {
       ...existing,
       ...(input.title !== undefined ? { title: input.title } : {}),
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.priceInr !== undefined ? { priceInr: input.priceInr } : {}),
-      ...(input.imageUrls !== undefined || input.imageUrl !== undefined
-        ? {
-            imageUrl: input.imageUrl ?? nextGallery[0]!,
-            imageUrls: nextGallery,
-          }
-        : {}),
-      ...(input.videoUrl !== undefined ? { videoUrl: input.videoUrl } : {}),
+      imageUrl: nextImages[0] || "",
+      imageUrls: nextImages,
+      videoUrl: nextVideos[0] || "",
+      videoUrls: nextVideos,
       ...(input.productType !== undefined ? { productType: input.productType } : {}),
       ...(input.variants !== undefined
         ? {

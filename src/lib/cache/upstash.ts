@@ -18,6 +18,8 @@ export const cacheKeys = {
   sellerProducts: (sellerId: string) => `gb:v1:seller:${sellerId}:products`,
   sellerPublicQna: (sellerId: string) => `gb:v1:seller:${sellerId}:qna`,
   sellerReviews: (sellerId: string) => `gb:v1:seller:${sellerId}:reviews`,
+  topStudiosLeaderboard: (yearMonthKey: string) =>
+    `gb:v1:leaderboard:top10:${yearMonthKey}`,
 } as const;
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {

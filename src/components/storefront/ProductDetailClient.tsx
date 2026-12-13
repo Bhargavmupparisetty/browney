@@ -22,14 +22,17 @@ import {
 } from "lucide-react";
 import { AskQuestionModal } from "@/components/storefront/AskQuestionModal";
 import { CheckoutModal } from "@/components/storefront/CheckoutModal";
+import { PushSubscribeButton } from "@/components/storefront/PushSubscribeButton";
+import { resolveEffectiveStorefrontTheme } from "@/config/plans";
 import { getStorefrontTemplate } from "@/config/storefront-templates";
 import { pingStorefrontVisitOnce } from "@/lib/cache/device-cache";
 import { formatInr, formatIstDateTime } from "@/lib/time";
-import type {
-  Product,
-  ProductQnA,
-  SellerProfile,
-  VerifiedReview,
+import {
+  getProductMediaItems,
+  type Product,
+  type ProductQnA,
+  type SellerProfile,
+  type VerifiedReview,
 } from "@/types/domain";
 
 interface ProductDetailClientProps {
@@ -45,16 +48,10 @@ export function ProductDetailClient({
   reviews,
   publicQna,
 }: ProductDetailClientProps) {
-  const gallery =
-    product.imageUrls && product.imageUrls.length > 0
-      ? product.imageUrls.slice(0, 3)
-      : [product.imageUrl];
-  const mediaItems = [
-    ...gallery.map((url) => ({ kind: "image" as const, url })),
-    ...(product.videoUrl
-      ? [{ kind: "video" as const, url: product.videoUrl }]
-      : []),
-  ];
+  const mediaItems = getProductMediaItems(product);
+  const gallery = mediaItems
+    .filter((m) => m.kind === "image")
+    .map((m) => m.url);
 
   const [photoIdx, setPhotoIdx] = useState(0);
   const [swipeStartX, setSwipeStartX] = useState<number | null>(null);
@@ -70,7 +67,15 @@ export function ProductDetailClient({
     reviews.length > 0 ? "reviews" : "qna"
   );
   const [expandedQnaIds, setExpandedQnaIds] = useState<Record<string, boolean>>({});
-  const themeStyles = getStorefrontTemplate(seller.template).styles;
+  const selectedTheme = getStorefrontTemplate(
+    resolveEffectiveStorefrontTheme(seller)
+  );
+  const themeStyles = selectedTheme.styles;
+  const isPerformance = selectedTheme.id === "PERFORMANCE_PRO";
+  const isStreet =
+    selectedTheme.id === "STREET_DROP" || selectedTheme.id === "INDIE_ZINE";
+  const isSerif =
+    selectedTheme.id === "WARM_EDITORIAL" || selectedTheme.id === "ATELIER_GALLERY";
 
   const isAvailable =
     product.inStock && (product.stockCount === null || product.stockCount > 0);
@@ -149,43 +154,61 @@ export function ProductDetailClient({
 
   return (
     <div className={`min-h-screen pb-24 lg:pb-12 ${themeStyles.page}`}>
-      {/* Compact Top Bar */}
-      <header className={`sticky top-0 z-20 border-b backdrop-blur ${themeStyles.section} bg-white/90`}>
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      {/* Theme-Aware Compact Top Bar — Reactive two-row on narrow mobile */}
+      <header className={`sticky top-0 z-20 ${themeStyles.topBar}`}>
+        <div className="mx-auto flex max-w-[1400px] flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
           <Link
             href={`/gloombook/${seller.slug}`}
-            className={`inline-flex min-w-0 items-center gap-2 text-xs font-medium sm:text-sm ${themeStyles.muted} hover:opacity-80`}
+            className={`inline-flex min-w-0 items-center gap-2 text-[clamp(0.875rem,3.8vw,1rem)] font-medium ${themeStyles.topBarText} hover:opacity-80`}
           >
             <ArrowLeft className="h-4 w-4 shrink-0" />
-            <span className={`truncate ${themeStyles.title}`}>{seller.businessName}</span>
+            <span className={`truncate ${themeStyles.title} ${themeStyles.topBarText}`}>
+              {seller.businessName}
+            </span>
           </Link>
 
-          <button
-            type="button"
-            onClick={handleShare}
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#E4E4E7] bg-white px-3 text-xs font-medium text-[#111111] hover:bg-[#F4F4F5]"
-          >
-            {copiedLink ? (
-              <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Share2 className="h-3.5 w-3.5" />
-                Share
-              </>
-            )}
-          </button>
+          <div className="flex shrink-0 items-center gap-2 self-end sm:self-auto">
+            <PushSubscribeButton
+              sellerId={seller.id}
+              businessName={seller.businessName}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 px-3.5 text-xs font-semibold transition ${
+                isPerformance
+                  ? "rounded-full border border-white/20 bg-white/10 text-white hover:bg-white/20"
+                  : themeStyles.secondaryBtn
+              }`}
+            />
+
+            <button
+              type="button"
+              onClick={handleShare}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs transition ${
+                isPerformance
+                  ? "rounded-full border border-white/20 bg-white/10 font-medium text-white hover:bg-white/20"
+                  : themeStyles.secondaryBtn
+              }`}
+            >
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Share2 className="h-3.5 w-3.5" />
+                  Share
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:py-10">
+      <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
           {/* Left: Full-Size Zoomable Photo & Video Gallery */}
           <div className="space-y-3 lg:col-span-7">
             <div
-              className={`group relative aspect-[4/5] max-h-[680px] w-full overflow-hidden rounded-2xl border border-[#E4E4E7] bg-[#F4F4F5] sm:aspect-square ${
+              className={`group relative aspect-[4/5] max-h-[680px] w-full overflow-hidden sm:aspect-square ${themeStyles.surface} ${themeStyles.image} ${
                 mediaItems[photoIdx]?.kind === "video" ? "" : "cursor-zoom-in"
               }`}
               onClick={() => {
@@ -314,10 +337,12 @@ export function ProductDetailClient({
                     key={`${item.url}-${idx}`}
                     type="button"
                     onClick={() => setPhotoIdx(idx)}
-                    className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl border bg-[#F4F4F5] transition ${
+                    className={`h-20 w-20 shrink-0 overflow-hidden border transition ${
+                      isStreet ? "rounded-none border-2" : "rounded-xl"
+                    } ${themeStyles.image} ${
                       idx === photoIdx
-                        ? "border-[#111111] ring-2 ring-[#111111]/15"
-                        : "border-[#E4E4E7] opacity-75 hover:opacity-100"
+                        ? "border-[#111111] ring-2 ring-[#111111]/20"
+                        : "border-slate-200 opacity-75 hover:opacity-100"
                     }`}
                   >
                     {item.kind === "video" ? (
@@ -341,9 +366,10 @@ export function ProductDetailClient({
 
           {/* Right: Details, Variants, Buy CTA, Reviews & Q&A */}
           <div className="space-y-6 lg:col-span-5">
+            <div className={`space-y-5 p-5 sm:p-6 ${themeStyles.surface}`}>
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-[#52525B]">
-                <span className="rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2.5 py-0.5 font-medium text-[#111111]">
+              <div className={`flex flex-wrap items-center gap-2 text-xs ${themeStyles.muted}`}>
+                <span className={`px-2.5 py-0.5 text-[11px] ${themeStyles.badge}`}>
                   {deliveryLabel}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -359,32 +385,40 @@ export function ProductDetailClient({
                     : "Sold out"}
                 </span>
                 {avgRating && (
-                  <span className="inline-flex items-center gap-1 font-medium text-[#111111]">
+                  <span className={`inline-flex items-center gap-1 font-medium ${themeStyles.ink}`}>
                     <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
                     {avgRating} ({reviews.length})
                   </span>
                 )}
               </div>
 
-              <h1 className="mt-3 text-2xl font-bold tracking-tight text-[#111111] sm:text-3xl">
+              <h1
+                className={`mt-3 text-2xl tracking-tight sm:text-3xl ${themeStyles.ink} ${
+                  isSerif
+                    ? "font-serif font-medium"
+                    : isStreet
+                      ? "font-display-brief font-black uppercase"
+                      : "font-display-brief font-bold"
+                }`}
+              >
                 {product.title}
               </h1>
 
-              <p className="font-mono-tabular mt-2 text-2xl font-bold text-[#111111]">
+              <p className={`font-mono-tabular mt-2 text-2xl font-bold ${themeStyles.ink}`}>
                 {formatInr(product.priceInr)}
               </p>
             </div>
 
             {product.variants && product.variants.length > 0 && (
               <div>
-                <p className="mb-2 text-xs font-semibold text-[#111111]">
+                <p className={`mb-2 text-xs font-semibold ${themeStyles.ink}`}>
                   Available Sizes / Variants
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {product.variants.map((v) => (
                     <span
                       key={v}
-                      className="rounded-lg border border-[#E4E4E7] bg-[#FAFAFA] px-3 py-1.5 text-xs font-medium text-[#111111]"
+                      className={`px-3 py-1.5 text-xs ${themeStyles.badge}`}
                     >
                       {v}
                     </span>
@@ -399,13 +433,13 @@ export function ProductDetailClient({
                 <button
                   type="button"
                   onClick={() => setShowCheckout(true)}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#111111] px-6 text-sm font-medium text-white transition hover:bg-[#27272A]"
+                  className={`flex h-12 w-full items-center justify-center gap-2 px-6 text-sm transition ${themeStyles.primaryCta}`}
                 >
                   Buy Now · {formatInr(product.priceInr)}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               ) : (
-                <div className="flex h-12 w-full items-center justify-center rounded-xl bg-[#F4F4F5] text-sm font-medium text-[#52525B]">
+                <div className="flex h-12 w-full items-center justify-center rounded-xl bg-slate-100 text-sm font-medium text-[#52525B]">
                   Sold Out
                 </div>
               )}
@@ -413,27 +447,27 @@ export function ProductDetailClient({
               <button
                 type="button"
                 onClick={() => setShowAskQna(true)}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#E4E4E7] bg-white px-4 text-xs font-medium text-[#111111] hover:bg-[#F4F4F5]"
+                className={`flex h-10 w-full items-center justify-center gap-2 px-4 text-xs transition ${themeStyles.secondaryBtn}`}
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 Ask a Question
               </button>
             </div>
 
-            <div className="border-t border-[#E4E4E7] pt-5">
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-[#52525B]">
+            <div className={`border-t pt-5 ${themeStyles.section}`}>
+              <h2 className={`text-xs font-semibold uppercase tracking-wide ${themeStyles.muted}`}>
                 Description
               </h2>
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-[#27272A]">
+              <p className={`mt-2 whitespace-pre-wrap text-sm leading-relaxed ${themeStyles.ink}`}>
                 {product.description}
               </p>
             </div>
 
             {(product.productType === "PICKUP" || product.productType === "BOTH") &&
               (seller.shopLocation || seller.shopMapUrl) && (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-[#E4E4E7] bg-[#FAFAFA] px-4 py-3 text-xs text-[#27272A]">
+                <div className={`flex items-center justify-between gap-3 px-4 py-3 text-xs ${themeStyles.badge}`}>
                   <span className="flex min-w-0 items-center gap-2">
-                    <MapPin className="h-4 w-4 shrink-0 text-[#111111]" />
+                    <MapPin className="h-4 w-4 shrink-0" />
                     <span className="truncate">
                       {seller.shopLocation || seller.businessName}
                     </span>
@@ -443,7 +477,7 @@ export function ProductDetailClient({
                       href={seller.shopMapUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="shrink-0 font-medium text-[#111111] underline"
+                      className="shrink-0 font-semibold underline"
                     >
                       Map →
                     </a>
@@ -456,11 +490,12 @@ export function ProductDetailClient({
               <button
                 type="button"
                 onClick={() => setShowAskQna(true)}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#E4E4E7] bg-white px-4 text-xs font-medium text-[#111111] hover:bg-[#F4F4F5]"
+                className={`flex h-10 w-full items-center justify-center gap-2 px-4 text-xs transition ${themeStyles.secondaryBtn}`}
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 Ask a Question
               </button>
+            </div>
             </div>
           </div>
         </div>
@@ -572,11 +607,11 @@ export function ProductDetailClient({
       </main>
 
       {/* Sticky Bottom Buy Bar (Mobile) */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E4E4E7] bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3">
+      <div className={`fixed inset-x-0 bottom-0 z-30 border-t px-4 py-3 backdrop-blur lg:hidden ${themeStyles.topBar}`}>
+        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3">
           <div>
-            <p className="text-[11px] text-[#52525B]">Price</p>
-            <p className="font-mono-tabular text-base font-bold text-[#111111]">
+            <p className={`text-[11px] ${isPerformance ? "text-slate-300" : themeStyles.muted}`}>Price</p>
+            <p className={`font-mono-tabular text-base font-bold ${themeStyles.topBarText}`}>
               {formatInr(product.priceInr)}
             </p>
           </div>
@@ -584,13 +619,13 @@ export function ProductDetailClient({
             <button
               type="button"
               onClick={() => setShowCheckout(true)}
-              className="flex h-11 flex-1 max-w-[220px] items-center justify-center gap-2 rounded-xl bg-[#111111] px-5 text-sm font-medium text-white hover:bg-[#27272A]"
+              className={`flex h-11 flex-1 max-w-[220px] items-center justify-center gap-2 px-5 text-sm transition ${themeStyles.primaryCta}`}
             >
               Buy Now
               <ArrowRight className="h-4 w-4" />
             </button>
           ) : (
-            <div className="flex h-11 flex-1 max-w-[220px] items-center justify-center rounded-xl bg-[#F4F4F5] text-sm font-medium text-[#52525B]">
+            <div className="flex h-11 flex-1 max-w-[220px] items-center justify-center rounded-xl bg-slate-100 text-sm font-medium text-[#52525B]">
               Sold Out
             </div>
           )}
@@ -633,9 +668,9 @@ export function ProductDetailClient({
                   setZoomed(false);
                 }}
                 aria-label="Close image viewer"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                className="p-1.5 text-white/80 transition-colors hover:text-white"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
           </div>

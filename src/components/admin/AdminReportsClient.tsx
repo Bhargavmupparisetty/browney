@@ -13,10 +13,15 @@ import {
   XCircle,
 } from "lucide-react";
 import type { StoreReportRecord } from "@/app/api/admin/reports/route";
+import { AdminSubscriptionsPanel } from "@/components/admin/AdminSubscriptionsPanel";
 import { formatIstDateTime } from "@/lib/time";
+import type { SubscriptionPaymentWithSignedProof } from "@/modules/billing/subscription.service";
+import type { PlatformBillingConfig } from "@/types/domain";
 
 interface AdminReportsClientProps {
   initialReports: StoreReportRecord[];
+  initialBillingConfig: PlatformBillingConfig;
+  initialPayments: SubscriptionPaymentWithSignedProof[];
   adminEmail: string;
 }
 
@@ -24,8 +29,15 @@ type StatusFilter = "ALL" | "OPEN" | "RESOLVED" | "DISMISSED";
 
 export function AdminReportsClient({
   initialReports,
+  initialBillingConfig,
+  initialPayments,
   adminEmail,
 }: AdminReportsClientProps) {
+  const [adminTab, setAdminTab] = useState<"reports" | "subscriptions">(
+    initialPayments.some((p) => p.status === "PENDING")
+      ? "subscriptions"
+      : "reports"
+  );
   const [reports, setReports] = useState<StoreReportRecord[]>(initialReports);
   const [filter, setFilter] = useState<StatusFilter>("OPEN");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -153,19 +165,48 @@ export function AdminReportsClient({
             </Link>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-[#111111]">
-                Store Reports
+                Admin Console
               </h1>
-              <p className="text-xs text-[#52525B]">Admin moderation · {adminEmail}</p>
+              <p className="text-xs text-[#52525B]">Moderation &amp; Studio Pro Billing · {adminEmail}</p>
             </div>
           </div>
 
-          <span className="rounded-full border border-[#E4E4E7] bg-[#F4F4F5] px-2.5 py-1 text-xs font-medium text-[#111111]">
-            {counts.OPEN} Open
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAdminTab("subscriptions")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                adminTab === "subscriptions"
+                  ? "bg-[#111111] text-white"
+                  : "border border-[#E4E4E7] bg-white text-[#52525B] hover:text-[#111111]"
+              }`}
+            >
+              Pro Subscriptions (
+              {initialPayments.filter((p) => p.status === "PENDING").length} Pending)
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab("reports")}
+              className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                adminTab === "reports"
+                  ? "bg-[#111111] text-white"
+                  : "border border-[#E4E4E7] bg-white text-[#52525B] hover:text-[#111111]"
+              }`}
+            >
+              Reports ({counts.OPEN} Open)
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+        {adminTab === "subscriptions" ? (
+          <AdminSubscriptionsPanel
+            initialBillingConfig={initialBillingConfig}
+            initialPayments={initialPayments}
+          />
+        ) : (
+          <>
         {error && (
           <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
             {error}
@@ -407,6 +448,8 @@ export function AdminReportsClient({
               );
             })}
           </div>
+        )}
+        </>
         )}
       </main>
     </div>

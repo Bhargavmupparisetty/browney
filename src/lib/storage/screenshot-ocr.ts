@@ -12,8 +12,9 @@ export interface ScreenshotOcrResult {
 export function extractUtrFromText(rawText: string): string | null {
   if (!rawText) return null;
 
-  // Collapse spaces inside digit runs (e.g. "4321 5678 9012" -> "432156789012")
-  const normalized = rawText.replace(/(\d)[\s-]+(?=\d)/g, "$1");
+  // Collapse horizontal spaces/hyphens inside digit runs on the same line (e.g. "4321 5678 9012" -> "432156789012")
+  // without merging numbers across line breaks.
+  const normalized = rawText.replace(/(\d)[ \t-]+(?=\d)/g, "$1");
 
   const lines = normalized
     .split(/\r?\n/)

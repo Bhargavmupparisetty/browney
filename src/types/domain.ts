@@ -11,11 +11,16 @@ import {
   isValidHttpUrl,
   isValidInstagramInput,
   isValidUpiId,
+  normalizeGoogleMapsInput,
 } from "@/lib/validation";
 import {
   storefrontTemplateSchema,
   type StorefrontTemplate,
 } from "@/config/storefront-templates";
+import type {
+  SellerPlanTier,
+  SubscriptionBillingCycle,
+} from "@/config/plans";
 
 // ============================================================================
 // 1. Domain Interfaces (Stored in Cloud Firestore)
@@ -48,6 +53,10 @@ export interface SellerProfile {
   shopMapUrl?: string;
   defaultDeliveryType?: "PHYSICAL" | "PICKUP" | "BOTH";
   template?: StorefrontTemplate;
+  planTier?: SellerPlanTier;
+  planBillingCycle?: SubscriptionBillingCycle | null;
+  planActivatedAt?: string | null;
+  planExpiresAt?: string | null;
   suspended?: boolean;
   suspensionReason?: string | null;
   appealMessage?: string | null;
@@ -142,6 +151,10 @@ export interface UserProfile {
   telegramVerifiedPhones?: string[];
   /** Merged verified email addresses owned by this user account */
   mergedEmails: VerifiedEmailEntry[];
+  /** Explicit Privacy Policy & Terms consent audit trail */
+  consentAccepted?: boolean;
+  consentAcceptedAt?: string | null;
+  consentPolicyVersion?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -206,6 +219,7 @@ export interface SellerSecrets {
   telegramLinkToken: string | null;
   telegramLinkExpiresAt: string | null;
   telegramPrefs?: SellerTelegramPrefs;
+  telegramSessionClosed?: boolean;
   verifiedEmail?: string | null;
   emailOtpHash?: string | null;
   emailOtpTarget?: string | null;
@@ -214,7 +228,38 @@ export interface SellerSecrets {
   verifiedTelegramPhone?: string | null;
   verifiedTelegramPhoneAt?: string | null;
   verifiedTelegramPhones?: string[];
+  lastExpiryReminderKey?: string | null;
   updatedAt: string;
+}
+
+export type SubscriptionPaymentStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface SubscriptionPaymentRecord {
+  id: string;
+  sellerId: string;
+  sellerEmail: string;
+  businessName: string;
+  sellerSlug: string;
+  cycle: SubscriptionBillingCycle;
+  amountInr: number;
+  durationDays: number;
+  utrNumber: string;
+  screenshotKey: string;
+  status: SubscriptionPaymentStatus;
+  rejectionReason?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
+  activatedExpiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlatformBillingConfig {
+  razorpayQrUrl: string;
+  upiId: string;
+  payeeName: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface SlugRegistryRecord {
@@ -236,6 +281,7 @@ export interface Product {
   imageUrl: string;
   imageUrls?: string[];
   videoUrl?: string;
+  videoUrls?: string[];
   productType: ProductType;
   variants?: string[];
   inStock: boolean;
@@ -338,6 +384,25 @@ export interface VerifiedReview {
   createdAt: string;
 }
 
+/** Stored in `sellers/{sellerId}/subscribers/{subscriberId}` */
+export interface StudioSubscriber {
+  id: string;
+  sellerId: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  pushEnabled?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DailyAnalyticsPoint {
+  dateKey: string; // YYYY-MM-DD (IST)
+  label: string;   // e.g. "13 Dec"
+  orders: number;
+  revenueInr: number;
+}
+
 export interface SellerAnalyticsSummary {
   todayRevenueInr: number;
   todayConfirmedCount: number;
@@ -357,6 +422,8 @@ export interface SellerAnalyticsSummary {
     unitsSold: number;
     revenueInr: number;
   }>;
+  /** Last 14 IST calendar days chronological trend (oldest -> today) */
+  dailyTrends?: DailyAnalyticsPoint[];
 }
 
 // ============================================================================
@@ -390,6 +457,10 @@ const assetUrlSchema = (message: string) =>
       },
       { message }
     );
+
+export const sellerLogoUrlSchema = assetUrlSchema("Invalid brand logo URL")
+  .optional()
+  .or(z.literal(""));
 
 export const sellerProfileInputSchema = z.object({
   slug: slugSchema,
@@ -469,10 +540,15 @@ export const sellerProfileInputSchema = z.object({
   shopMapUrl: z
     .string()
     .trim()
-    .max(300, "Google Maps link must be at most 300 characters")
-    .refine(
-      isValidGoogleMapsUrl,
-      "Enter a valid Google Maps link (e.g. https://maps.app.goo.gl/... or https://maps.google.com/...)"
+    .transform(normalizeGoogleMapsInput)
+    .pipe(
+      z
+        .string()
+        .max(300, "Google Maps link must be at most 300 characters")
+        .refine(
+          isValidGoogleMapsUrl,
+          "Enter a location name or a valid Google Maps link (e.g. https://maps.app.goo.gl/...)"
+        )
     )
     .optional()
     .or(z.literal("")),
@@ -502,7 +578,37 @@ export const sellerProfileInputSchema = z.object({
   }
 });
 
-export const productInputSchema = z.object({
+export interface ProductMediaItem {
+  kind: "image" | "video";
+  url: string;
+}
+
+/**
+ * Normalizes a product's images and videos into a clean ordered list (up to 5 items).
+ */
+export function getProductMediaItems(
+  product: Pick<Product, "imageUrl" | "imageUrls" | "videoUrl" | "videoUrls">
+): ProductMediaItem[] {
+  const imgs =
+    product.imageUrls && product.imageUrls.length > 0
+      ? product.imageUrls.filter(Boolean)
+      : product.imageUrl
+        ? [product.imageUrl]
+        : [];
+  const vids =
+    product.videoUrls && product.videoUrls.length > 0
+      ? product.videoUrls.filter(Boolean)
+      : product.videoUrl
+        ? [product.videoUrl]
+        : [];
+
+  return [
+    ...imgs.map((url) => ({ kind: "image" as const, url })),
+    ...vids.map((url) => ({ kind: "video" as const, url })),
+  ].slice(0, 5);
+}
+
+export const productInputBaseSchema = z.object({
   title: z.string().trim().min(2, "Product title is required").max(120),
   description: z.string().trim().min(4, "Add a short product description").max(1500),
   priceInr: z
@@ -510,16 +616,22 @@ export const productInputSchema = z.object({
     .int("Price must be a whole rupee amount")
     .min(1, "Price must be at least ₹1")
     .max(500000, "Price cannot exceed ₹5,00,000"),
-  imageUrl: assetUrlSchema("Please upload at least one product photograph"),
+  imageUrl: assetUrlSchema("Invalid product photo URL")
+    .optional()
+    .or(z.literal(""))
+    .default(""),
   imageUrls: z
     .array(assetUrlSchema("Invalid product photo URL"))
-    .min(1, "Upload at least 1 product photo")
-    .max(3, "Maximum 3 photos allowed per product")
+    .max(5, "Maximum 5 media files allowed per product")
     .optional(),
   videoUrl: assetUrlSchema("Invalid product video URL")
     .optional()
     .or(z.literal(""))
     .default(""),
+  videoUrls: z
+    .array(assetUrlSchema("Invalid product video URL"))
+    .max(5, "Maximum 5 media files allowed per product")
+    .optional(),
   productType: z.enum(["PHYSICAL", "PICKUP", "BOTH", "DIGITAL"]).default("PHYSICAL"),
   variants: z
     .array(z.string().trim().min(1).max(40))
@@ -534,6 +646,37 @@ export const productInputSchema = z.object({
     .nullable()
     .default(null),
 });
+
+export const productInputSchema = productInputBaseSchema.superRefine((data, ctx) => {
+    const imgList =
+      data.imageUrls !== undefined
+        ? data.imageUrls.filter(Boolean)
+        : data.imageUrl
+          ? [data.imageUrl]
+          : [];
+    const vidList =
+      data.videoUrls !== undefined
+        ? data.videoUrls.filter(Boolean)
+        : data.videoUrl
+          ? [data.videoUrl]
+          : [];
+    const totalMedia = imgList.length + vidList.length;
+
+    if (totalMedia < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Upload at least 1 product photo or video.",
+        path: ["imageUrl"],
+      });
+    }
+    if (totalMedia > 5) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Maximum 5 media items (photos + videos combined) allowed per product.",
+        path: ["imageUrls"],
+      });
+    }
+  });
 
 export const shippingAddressSchema = z.object({
   line1: z.string().trim().min(5, "Enter house/flat & street address").max(220),

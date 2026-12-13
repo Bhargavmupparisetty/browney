@@ -8,6 +8,10 @@ import { getOptionalSellerSession } from "@/lib/firebase/session";
 import type { SellerProfile } from "@/types/domain";
 import type { StoreReportRecord } from "@/app/api/admin/reports/route";
 import { AdminReportsClient } from "@/components/admin/AdminReportsClient";
+import {
+  getPlatformBillingConfig,
+  listAdminSubscriptionPayments,
+} from "@/modules/billing/subscription.service";
 
 export const dynamic = "force-dynamic";
 
@@ -93,9 +97,16 @@ export default async function AdminReportsPage() {
     };
   });
 
+  const [billingConfig, subscriptionPayments] = await Promise.all([
+    getPlatformBillingConfig(),
+    listAdminSubscriptionPayments(),
+  ]);
+
   return (
     <AdminReportsClient
       initialReports={initialReports}
+      initialBillingConfig={billingConfig}
+      initialPayments={subscriptionPayments}
       adminEmail={cleanEmail}
     />
   );

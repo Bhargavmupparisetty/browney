@@ -4,7 +4,7 @@ import { capabilities, env } from "@/config/env";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { logger } from "@/lib/logger";
 import { formatInr } from "@/lib/time";
-import type { Product, SellerProfile } from "@/types/domain";
+import type { Product, SellerProfile, StudioSubscriber } from "@/types/domain";
 
 export interface StoredPushSubscription {
   id: string;
@@ -82,13 +82,88 @@ export async function removePushSubscription(params: {
 
 export async function countPushSubscriptions(sellerId: string): Promise<number> {
   const db = getAdminDb();
+  const sellerRef = db.collection("sellers").doc(sellerId);
+  const [subsCountSnap, pushCountSnap] = await Promise.all([
+    sellerRef.collection("subscribers").count().get(),
+    sellerRef.collection("push_subscriptions").count().get(),
+  ]);
+  return Math.max(subsCountSnap.data().count, pushCountSnap.data().count);
+}
+
+function subscriberDocId(email: string): string {
+  return createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 40);
+}
+
+export async function saveStudioSubscriber(params: {
+  sellerId: string;
+  name: string;
+  email: string;
+  phone?: string | null;
+  pushEnabled?: boolean;
+}): Promise<StudioSubscriber> {
+  const db = getAdminDb();
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanName = params.name.trim();
+  const cleanPhone = params.phone?.trim() || null;
+  const id = subscriberDocId(cleanEmail);
+  const nowIso = new Date().toISOString();
+
+  const ref = db
+    .collection("sellers")
+    .doc(params.sellerId)
+    .collection("subscribers")
+    .doc(id);
+
+  const existingSnap = await ref.get();
+  const existing = existingSnap.exists
+    ? (existingSnap.data() as StudioSubscriber)
+    : null;
+
+  const record: StudioSubscriber = {
+    id,
+    sellerId: params.sellerId,
+    name: cleanName,
+    email: cleanEmail,
+    phone: cleanPhone ?? existing?.phone ?? null,
+    pushEnabled: Boolean(params.pushEnabled || existing?.pushEnabled),
+    createdAt: existing?.createdAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  await ref.set(record, { merge: true });
+  return record;
+}
+
+export async function removeStudioSubscriber(params: {
+  sellerId: string;
+  email: string;
+}): Promise<void> {
+  const db = getAdminDb();
+  const id = subscriberDocId(params.email);
+  await db
+    .collection("sellers")
+    .doc(params.sellerId)
+    .collection("subscribers")
+    .doc(id)
+    .delete();
+}
+
+export async function listStudioSubscribers(
+  sellerId: string
+): Promise<StudioSubscriber[]> {
+  const db = getAdminDb();
   const snap = await db
     .collection("sellers")
     .doc(sellerId)
-    .collection("push_subscriptions")
-    .count()
+    .collection("subscribers")
+    .orderBy("createdAt", "desc")
+    .limit(250)
     .get();
-  return snap.data().count;
+
+  return snap.docs.map((d) => d.data() as StudioSubscriber);
 }
 
 /**

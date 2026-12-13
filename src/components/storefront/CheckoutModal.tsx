@@ -449,21 +449,34 @@ export function CheckoutModal({
         {/* Modal Header */}
         <div className="border-b border-slate-200/80 px-6 py-4 sm:py-5">
           <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs font-medium text-[#64748B]">
-                Step {step} of 2 · Direct UPI Checkout
-              </p>
-              <h3 className="font-display-brief mt-0.5 truncate text-xl font-bold text-[#0F172A]">
-                {product.title}
-              </h3>
-              <p className="font-mono-tabular mt-0.5 text-sm font-semibold text-[#0F172A]">
-                {formatInr(totalAmountInr)}
-              </p>
+            <div className="flex min-w-0 items-start gap-2.5">
+              {step === 2 && (
+                <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  disabled={submittingOrder}
+                  aria-label="Back to step 1"
+                  className="mt-0.5 shrink-0 p-1 text-[#475569] transition-colors hover:text-[#0F172A] disabled:opacity-50"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-[#64748B]">
+                  Step {step} of 2 · Direct UPI Checkout
+                </p>
+                <h3 className="font-display-brief mt-0.5 truncate text-xl font-bold text-[#0F172A]">
+                  {product.title}
+                </h3>
+                <p className="font-mono-tabular mt-0.5 text-sm font-semibold text-[#0F172A]">
+                  {formatInr(totalAmountInr)}
+                </p>
+              </div>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="shrink-0 rounded-xl bg-[#F5F5F7] p-2 text-[#475569] transition-colors hover:bg-[#E8E8ED] hover:text-[#0F172A]"
+              className="shrink-0 p-1 text-[#64748B] transition-colors hover:text-[#0F172A]"
               aria-label="Close checkout"
             >
               <X className="h-4 w-4" />
@@ -1007,31 +1020,20 @@ export function CheckoutModal({
                 </span>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setStep(1)}
-                  disabled={submittingOrder}
-                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-4 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E8E8ED]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingOrder}
-                  className="flex h-10 flex-1 items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-60"
-                >
-                  {submittingOrder ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Submitting Order...
-                    </>
-                  ) : (
-                    "I've Paid — Submit Order"
-                  )}
-                </button>
-              </div>
+              <button
+                type="submit"
+                disabled={submittingOrder}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-60"
+              >
+                {submittingOrder ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Submitting Order...
+                  </>
+                ) : (
+                  "I've Paid — Submit Order"
+                )}
+              </button>
             </form>
           )}
         </div>

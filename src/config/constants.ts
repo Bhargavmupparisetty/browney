@@ -64,9 +64,11 @@ export const SAFEGUARD_LIMITS = {
   VISIT_TRACK: { limit: 25, windowSeconds: 60, prefix: "rl:visit" },
   /** Storefront Slug Availability Check: max 30 checks / 60s per seller UID */
   SLUG_CHECK: { limit: 30, windowSeconds: 60, prefix: "rl:slug" },
+  /** Studio Pro Subscription Payment Submission: max 6 submissions / 15 mins per seller UID */
+  SUBSCRIPTION_SUBMIT: { limit: 6, windowSeconds: 900, prefix: "rl:sub" },
 } as const;
 
-export const MAX_TELEGRAM_CHATS_PER_SELLER = 5;
+export const MAX_TELEGRAM_CHATS_PER_SELLER = 1;
 
 /**
  * Server (Upstash Redis) & Client (Device Storage) Cache TTLs

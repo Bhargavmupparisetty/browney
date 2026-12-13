@@ -28,8 +28,20 @@ export interface CustomerDirectoryRow {
   lastOrderAt: string;
 }
 
-function csvCell(value: string | number | null | undefined): string {
-  const str = value === null || value === undefined ? "" : String(value);
+/**
+ * Neutralizes CSV / Excel formula injection (cells starting with =, +, -, @, tab, or CR).
+ */
+export function sanitizeSpreadsheetText(raw: string): string {
+  if (/^[=+\-@\t\r]/.test(raw)) {
+    return `'${raw}`;
+  }
+  return raw;
+}
+
+export function csvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  const str =
+    typeof value === "number" ? String(value) : sanitizeSpreadsheetText(String(value));
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -331,7 +343,9 @@ export async function exportSellerReport(params: {
       headers.map((h) => ({ value: h, fontWeight: "bold" as const }));
     const toDataRow = (values: Array<string | number>) =>
       values.map((v) =>
-        typeof v === "number" ? { value: v, type: Number } : { value: v }
+        typeof v === "number"
+          ? { value: v, type: Number }
+          : { value: sanitizeSpreadsheetText(v) }
       );
 
     const summary = buildReportSummary(params.orders);

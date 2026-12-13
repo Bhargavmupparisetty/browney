@@ -5,6 +5,7 @@ import { enforceRateLimit } from "@/lib/cache/ratelimit";
 import { AppError, toErrorResponse } from "@/lib/errors";
 import { requireSellerSession } from "@/lib/firebase/session";
 import {
+  ensureTelegramWebhookSynced,
   escapeTelegramHtml,
   sendTelegramMessage,
 } from "@/lib/notifications/telegram";
@@ -22,6 +23,7 @@ import {
 
 export async function GET() {
   try {
+    void ensureTelegramWebhookSynced();
     const session = await requireSellerSession();
     const secrets = await getSellerSecrets(session.uid);
     const chats = getLinkedTelegramChats(secrets);
@@ -44,6 +46,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    void ensureTelegramWebhookSynced();
     const session = await requireSellerSession();
     await enforceRateLimit(request, SAFEGUARD_LIMITS.SELLER_MUTATION, session.uid);
 
@@ -80,10 +83,9 @@ export async function POST(request: Request) {
       }
 
       const html = [
-        `✅ <b>Telegram Alert Test — ${escapeTelegramHtml(profile.businessName)}</b>`,
-        `Your Gloombook bot connection is live!`,
+        `✅ <b>Telegram Connected</b> · ${escapeTelegramHtml(profile.businessName)}`,
         ``,
-        `Try <code>/pending</code>, <code>/stock</code>, or <code>/today</code> anytime.`,
+        `Send <code>/start</code> anytime to open your interactive Studio Console, and <code>/exit</code> when done.`,
       ].join("\n");
 
       const results = await Promise.all(

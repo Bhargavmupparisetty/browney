@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { env } from "@/config/env";
 import { toErrorResponse } from "@/lib/errors";
 import { dispatchEndOfMonthTelegramDigests } from "@/modules/analytics/digest.service";
+import { dispatchSubscriptionRenewalReminders } from "@/modules/billing/subscription.service";
 
 export const dynamic = "force-dynamic";
 
@@ -31,8 +32,14 @@ async function handleCron(request: Request) {
     const { searchParams } = new URL(request.url);
     const force = searchParams.get("force") === "true";
 
-    const report = await dispatchEndOfMonthTelegramDigests({ force });
-    return NextResponse.json({ ok: true, data: report });
+    const [report, subscriptionReminders] = await Promise.all([
+      dispatchEndOfMonthTelegramDigests({ force }),
+      dispatchSubscriptionRenewalReminders().catch(() => null),
+    ]);
+    return NextResponse.json({
+      ok: true,
+      data: { ...report, subscriptionReminders },
+    });
   } catch (err) {
     return toErrorResponse(err, "API_CRON_MONTHLY_DIGEST");
   }

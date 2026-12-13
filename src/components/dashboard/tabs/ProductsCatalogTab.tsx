@@ -5,6 +5,7 @@ import { useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faAlignLeft,
+  faArrowLeft,
   faCircleNotch,
   faCloudArrowUp,
   faComments,
@@ -12,19 +13,28 @@ import {
   faIndianRupeeSign,
   faLayerGroup,
   faLocationDot,
+  faLock,
   faMagnifyingGlass,
   faPenToSquare,
   faPlus,
   faTag,
   faTrashCan,
   faVideo,
+  faWandMagicSparkles,
   faXmark,
 } from "@fortawesome/free-solid-svg-icons";
+import { PLAN_LIMITS } from "@/config/plans";
 import { formatInr } from "@/lib/time";
-import { isValidGoogleMapsUrl } from "@/lib/validation";
-import type { Product, ProductQnA, ProductType } from "@/types/domain";
+import {
+  isPlainLocationText,
+  isValidGoogleMapsUrl,
+  normalizeGoogleMapsInput,
+} from "@/lib/validation";
+import { getProductMediaItems, type Product, type ProductQnA, type ProductType } from "@/types/domain";
 
 export interface ProductsCatalogTabProps {
+  isPro: boolean;
+  onRequestProUpgrade: (reason?: string) => void;
   products: Product[];
   initialSubscriberCount: number;
   productView: "list" | "form";
@@ -53,8 +63,8 @@ export interface ProductsCatalogTabProps {
   setProdImageUrls: React.Dispatch<React.SetStateAction<string[]>>;
   uploadingProdImg: boolean;
   handleProductImgUpload: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
-  prodVideoUrl: string;
-  setProdVideoUrl: React.Dispatch<React.SetStateAction<string>>;
+  prodVideoUrls: string[];
+  setProdVideoUrls: React.Dispatch<React.SetStateAction<string[]>>;
   uploadingProdVideo: boolean;
   handleProductVideoUpload: (e: React.ChangeEvent<HTMLInputElement>) => Promise<void>;
   bannerMsg: { tone: "ok" | "err"; text: string; scope?: string } | null;
@@ -70,6 +80,8 @@ export interface ProductsCatalogTabProps {
 }
 
 export function ProductsCatalogTab({
+  isPro,
+  onRequestProUpgrade,
   products,
   initialSubscriberCount,
   productView,
@@ -98,8 +110,8 @@ export function ProductsCatalogTab({
   setProdImageUrls,
   uploadingProdImg,
   handleProductImgUpload,
-  prodVideoUrl,
-  setProdVideoUrl,
+  prodVideoUrls,
+  setProdVideoUrls,
   uploadingProdVideo,
   handleProductVideoUpload,
   bannerMsg,
@@ -131,21 +143,22 @@ export function ProductsCatalogTab({
     <div className="py-8">
       {productView === "form" ? (
         <div className="animate-fade-in mx-auto max-w-2xl space-y-4">
-          <button
-            type="button"
-            onClick={() => {
-              resetProductForm();
-              setProductView("list");
-            }}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-[#475569] transition-colors hover:bg-slate-50 hover:text-[#0F172A]"
-          >
-            ← Back to Products
-          </button>
           <form
             onSubmit={handleSaveProduct}
             className="min-w-0 space-y-4 rounded-2xl border border-slate-200/90 bg-white p-5 sm:p-6"
           >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 pb-3">
+            <div className="flex items-start gap-2.5 border-b border-slate-200/70 pb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  resetProductForm();
+                  setProductView("list");
+                }}
+                aria-label="Back to products"
+                className="mt-0.5 shrink-0 p-1 text-[#475569] transition-colors hover:text-[#0F172A]"
+              >
+                <FontAwesomeIcon icon={faArrowLeft} className="h-4 w-4" />
+              </button>
               <div>
                 <h2 className="font-display-brief text-lg font-bold text-[#0F172A]">
                   {editingProductId ? "Edit Product" : "Add New Product"}
@@ -295,11 +308,11 @@ export function ProductsCatalogTab({
                           className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#111111] placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                         />
                         <input
-                          type="url"
+                          type="text"
                           maxLength={300}
                           value={mapDraft}
                           onChange={(e) => setMapDraft(e.target.value)}
-                          placeholder="Google Maps link (optional)"
+                          placeholder="Google Maps link or place name (optional)"
                           className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-[#111111] placeholder:text-slate-400 focus:border-slate-400 focus:outline-none"
                         />
                       </div>
@@ -320,14 +333,22 @@ export function ProductsCatalogTab({
                           type="button"
                           disabled={savingLoc}
                           onClick={async () => {
-                            if (mapDraft.trim() && !isValidGoogleMapsUrl(mapDraft)) {
-                              setLocErr("Enter a valid Google Maps URL.");
+                            const nextLoc =
+                              locDraft.trim() ||
+                              (isPlainLocationText(mapDraft) ? mapDraft.trim() : "");
+                            const normalizedMap = mapDraft.trim()
+                              ? normalizeGoogleMapsInput(mapDraft)
+                              : nextLoc
+                                ? normalizeGoogleMapsInput(nextLoc)
+                                : "";
+                            if (normalizedMap && !isValidGoogleMapsUrl(normalizedMap)) {
+                              setLocErr("Enter a place name or a valid Google Maps link.");
                               return;
                             }
                             setLocErr(null);
                             setSavingLoc(true);
                             try {
-                              await onSaveInlineLocation(locDraft, mapDraft);
+                              await onSaveInlineLocation(nextLoc, normalizedMap);
                               setInlineLocOpen(false);
                             } catch (err) {
                               setLocErr(
@@ -394,16 +415,20 @@ export function ProductsCatalogTab({
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label className="text-xs font-medium text-[#334155]">
-                  Product Photos <span className="text-red-500">*</span>
+                  {isPro ? "Product Photos & Videos" : "Product Photo"}{" "}
+                  <span className="text-red-500">*</span>
                 </label>
-                <span className="tabular-nums text-[11px] font-medium text-[#64748B]">
-                  {prodImageUrls.length}/3
+                <span className="tabular-nums text-[11px] font-medium text-[#475569]">
+                  {prodImageUrls.length + prodVideoUrls.length}/
+                  {isPro ? PLAN_LIMITS.PRO.maxMediaPerProduct : PLAN_LIMITS.FREE.maxMediaPerProduct}
+                  {isPro ? " media (photos/videos · max 25 MB/video)" : " photo"}
                 </span>
               </div>
+
               <div className="flex flex-wrap items-center gap-2.5">
                 {prodImageUrls.map((imgUrl, idx) => (
                   <div
-                    key={`${imgUrl}-${idx}`}
+                    key={`img-${imgUrl}-${idx}`}
                     className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -432,102 +457,122 @@ export function ProductsCatalogTab({
                   </div>
                 ))}
 
-                {prodImageUrls.length < 3 && (
-                  <label
-                    className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#0F172A] ${
-                      prodImageUrls.length === 0
-                        ? "h-11 w-full"
-                        : "h-16 min-w-[120px] flex-1"
-                    }`}
+                {prodVideoUrls.map((vidUrl, idx) => (
+                  <div
+                    key={`vid-${vidUrl}-${idx}`}
+                    className="relative h-16 w-20 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-black"
                   >
-                    <FontAwesomeIcon
-                      icon={faCloudArrowUp}
-                      className="h-4 w-4 shrink-0 text-[#475569]"
+                    <video
+                      src={vidUrl}
+                      muted
+                      loop
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full object-cover"
                     />
-                    <span className="truncate">
-                      {uploadingProdImg
-                        ? "Uploading..."
-                        : prodImageUrls.length === 0
-                          ? "Upload up to 3 photos"
-                          : `Add photo (${3 - prodImageUrls.length} left)`}
+                    <span className="absolute bottom-1 left-1 rounded bg-black/80 px-1 py-0.5 text-[8.5px] font-semibold text-white">
+                      Video {idx + 1}
                     </span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleProductImgUpload}
-                      className="hidden"
-                    />
-                  </label>
-                )}
+                    <button
+                      type="button"
+                      aria-label={`Remove video ${idx + 1}`}
+                      onClick={() =>
+                        setProdVideoUrls((prev) =>
+                          prev.filter((_, i) => i !== idx)
+                        )
+                      }
+                      className="absolute top-1 right-1 flex h-4.5 w-4.5 items-center justify-center rounded-full bg-white/95 text-[#0F172A] shadow-xs transition-colors hover:bg-red-50 hover:text-red-600"
+                    >
+                      <FontAwesomeIcon icon={faXmark} className="h-2.5 w-2.5" />
+                    </button>
+                  </div>
+                ))}
               </div>
-            </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-2">
-                <label className="text-xs font-medium text-[#334155]">
-                  Product Video{" "}
-                  <span className="font-normal text-[#64748B]">(Optional)</span>
-                </label>
-                <span className="font-mono-tabular text-[11px] text-[#475569]">
-                  {prodVideoUrl ? "1/1" : "0/1"} · MP4, WebM, MOV (max 25 MB)
-                </span>
-              </div>
-              {prodVideoUrl ? (
-                <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-[#FAFAFC] p-2.5">
-                  <video
-                    src={prodVideoUrl}
-                    autoPlay
-                    loop
-                    playsInline
-                    muted
-                    disablePictureInPicture
-                    onContextMenu={(e) => e.preventDefault()}
-                    className="h-20 w-28 shrink-0 rounded-lg bg-black object-cover"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-medium text-[#111111]">
-                      Product video attached
-                    </p>
-                    <div className="mt-1.5 flex items-center gap-2">
-                      <label className="cursor-pointer rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#111111] hover:bg-slate-50">
-                        {uploadingProdVideo ? "Uploading..." : "Replace"}
-                        <input
-                          type="file"
-                          accept="video/mp4,video/webm,video/quicktime"
-                          onChange={handleProductVideoUpload}
-                          className="hidden"
-                        />
-                      </label>
+              {(() => {
+                const maxSlots = isPro
+                  ? PLAN_LIMITS.PRO.maxMediaPerProduct
+                  : PLAN_LIMITS.FREE.maxMediaPerProduct;
+                const usedSlots = prodImageUrls.length + prodVideoUrls.length;
+                const remaining = Math.max(0, maxSlots - usedSlots);
+
+                return (
+                  <div className="mt-2.5 space-y-2">
+                    {remaining > 0 && (
+                      <div
+                        className={`grid gap-2 ${
+                          isPro ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"
+                        }`}
+                      >
+                        <label className="flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-3 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#0F172A]">
+                          <FontAwesomeIcon
+                            icon={faCloudArrowUp}
+                            className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                          />
+                          <span className="truncate">
+                            {uploadingProdImg
+                              ? "Uploading photo..."
+                              : isPro
+                                ? `Add Photo (${remaining} slot${remaining > 1 ? "s" : ""} left)`
+                                : "Upload Product Photo"}
+                          </span>
+                          <input
+                            type="file"
+                            multiple={isPro}
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleProductImgUpload}
+                            className="hidden"
+                          />
+                        </label>
+
+                        {isPro && (
+                          <label className="flex h-11 cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-3 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111]">
+                            <FontAwesomeIcon
+                              icon={faVideo}
+                              className="h-3.5 w-3.5 shrink-0 text-[#475569]"
+                            />
+                            <span className="truncate">
+                              {uploadingProdVideo
+                                ? "Uploading video..."
+                                : `Add Video (max 25 MB · ${remaining} left)`}
+                            </span>
+                            <input
+                              type="file"
+                              multiple
+                              accept="video/mp4,video/webm,video/quicktime"
+                              onChange={handleProductVideoUpload}
+                              className="hidden"
+                            />
+                          </label>
+                        )}
+                      </div>
+                    )}
+
+                    {!isPro && (
                       <button
                         type="button"
-                        onClick={() => setProdVideoUrl("")}
-                        className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-[#52525B] hover:text-red-600"
+                        onClick={() =>
+                          onRequestProUpgrade(
+                            "Upgrade to Studio Pro to add up to 5 photos or videos (up to 25 MB each) per product."
+                          )
+                        }
+                        className="flex w-full items-center justify-between rounded-xl border border-amber-200/90 bg-amber-50/70 px-3.5 py-2 text-left text-[11px] font-medium text-amber-950 transition hover:bg-amber-100/70"
                       >
-                        Remove
+                        <span className="flex items-center gap-1.5">
+                          <FontAwesomeIcon
+                            icon={faLock}
+                            className="h-3 w-3 text-amber-700"
+                          />
+                          Want up to 5 photos &amp; videos per product?
+                        </span>
+                        <span className="font-semibold underline">
+                          Unlock Studio Pro →
+                        </span>
                       </button>
-                    </div>
+                    )}
                   </div>
-                </div>
-              ) : (
-                <label className="flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-[#FAFAFC] px-4 text-xs font-medium text-[#111111] transition-colors hover:border-[#111111]">
-                  <FontAwesomeIcon
-                    icon={faVideo}
-                    className="h-3.5 w-3.5 shrink-0 text-[#475569]"
-                  />
-                  <span>
-                    {uploadingProdVideo
-                      ? "Uploading video..."
-                      : "Upload 1 product video (optional)"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="video/mp4,video/webm,video/quicktime"
-                    onChange={handleProductVideoUpload}
-                    className="hidden"
-                  />
-                </label>
-              )}
+                );
+              })()}
             </div>
 
             {/* Live Buyer Preview Before Publish */}
@@ -549,14 +594,24 @@ export function ProductsCatalogTab({
                       alt="Product preview"
                       className="h-full w-full object-cover"
                     />
+                  ) : prodVideoUrls[0] ? (
+                    <video
+                      src={prodVideoUrls[0]}
+                      muted
+                      playsInline
+                      preload="metadata"
+                      className="h-full w-full bg-black object-cover"
+                    />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-[10px] text-[#52525B]">
-                      No photo
+                      No media
                     </div>
                   )}
-                  {prodVideoUrl && (
+                  {prodVideoUrls.length > 0 && (
                     <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-0.5 text-[9px] font-medium text-white">
-                      Video
+                      {prodVideoUrls.length > 1
+                        ? `${prodVideoUrls.length} Videos`
+                        : "Video"}
                     </span>
                   )}
                 </div>
@@ -615,7 +670,7 @@ export function ProductsCatalogTab({
                 savingProduct ||
                 uploadingProdImg ||
                 uploadingProdVideo ||
-                prodImageUrls.length === 0
+                prodImageUrls.length + prodVideoUrls.length === 0
               }
               className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
             >
@@ -642,7 +697,9 @@ export function ProductsCatalogTab({
                 Product Catalog
               </h2>
               <p className="text-xs text-[#64748B]">
-                {products.length} {products.length === 1 ? "item" : "items"} ·{" "}
+                {products.length}
+                {!isPro ? `/${PLAN_LIMITS.FREE.maxProducts}` : ""}{" "}
+                {products.length === 1 ? "item" : "items"} ·{" "}
                 {initialSubscriberCount}{" "}
                 {initialSubscriberCount === 1 ? "subscriber" : "subscribers"}
               </p>
@@ -665,13 +722,28 @@ export function ProductsCatalogTab({
               <button
                 type="button"
                 onClick={() => {
+                  if (!isPro && products.length >= PLAN_LIMITS.FREE.maxProducts) {
+                    onRequestProUpgrade(
+                      `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for unlimited products.`
+                    );
+                    return;
+                  }
                   resetProductForm();
                   setProductView("form");
                 }}
                 className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#111111] px-4 text-xs font-medium text-white transition-colors hover:bg-[#27272A]"
               >
-                <FontAwesomeIcon icon={faPlus} className="h-3 w-3" />
-                Add Product
+                <FontAwesomeIcon
+                  icon={
+                    !isPro && products.length >= PLAN_LIMITS.FREE.maxProducts
+                      ? faWandMagicSparkles
+                      : faPlus
+                  }
+                  className="h-3 w-3"
+                />
+                {!isPro && products.length >= PLAN_LIMITS.FREE.maxProducts
+                  ? "Upgrade for Unlimited"
+                  : "Add Product"}
               </button>
             </div>
           </div>
@@ -712,16 +784,26 @@ export function ProductsCatalogTab({
                   className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:flex-row sm:items-center"
                 >
                   <div className="flex min-w-0 items-center gap-3.5">
-                    <div className="relative h-14 w-14 shrink-0">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={prod.imageUrl}
-                        alt={prod.title}
-                        className="h-full w-full rounded-xl border border-slate-200/80 object-cover"
-                      />
-                      {prod.imageUrls && prod.imageUrls.length > 1 && (
+                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100">
+                      {prod.imageUrl ? (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={prod.imageUrl}
+                          alt={prod.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : prod.videoUrls?.[0] || prod.videoUrl ? (
+                        <video
+                          src={prod.videoUrls?.[0] || prod.videoUrl}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="h-full w-full bg-black object-cover"
+                        />
+                      ) : null}
+                      {getProductMediaItems(prod).length > 1 && (
                         <span className="tabular-nums absolute right-1 bottom-1 rounded bg-[#0F172A]/85 px-1 py-0.5 text-[9px] font-semibold text-white">
-                          {prod.imageUrls.length}
+                          {getProductMediaItems(prod).length}
                         </span>
                       )}
                     </div>

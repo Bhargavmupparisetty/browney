@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { SAFEGUARD_LIMITS } from "@/config/constants";
+import { env } from "@/config/env";
 import { enforceRateLimit } from "@/lib/cache/ratelimit";
 import { AppError, toErrorResponse } from "@/lib/errors";
 import { requireSellerSession } from "@/lib/firebase/session";
@@ -18,6 +19,8 @@ const presignSchema = z.object({
     "seller_upi",
     "seller_logo",
     "buyer_screenshot",
+    "seller_subscription_proof",
+    "admin_billing_qr",
   ]),
   sellerId: z.string().trim().optional(),
   contentType: z.string().trim(),
@@ -37,6 +40,31 @@ export async function POST(request: Request) {
         sizeBytes: body.sizeBytes,
       });
 
+      return NextResponse.json({ ok: true, data: presigned });
+    }
+
+    if (body.scope === "admin_billing_qr") {
+      const session = await requireSellerSession();
+      const cleanEmail = (session.email || "").trim().toLowerCase();
+      if (!session.emailVerified || !env.admin.emails.includes(cleanEmail)) {
+        throw new AppError("FORBIDDEN", "Admin access required.", 403);
+      }
+      const presigned = await createPublicAssetUploadUrl({
+        sellerId: "platform",
+        category: "upi",
+        contentType: body.contentType,
+        sizeBytes: body.sizeBytes,
+      });
+      return NextResponse.json({ ok: true, data: presigned });
+    }
+
+    if (body.scope === "seller_subscription_proof") {
+      const session = await requireSellerSession();
+      const presigned = await createPrivateScreenshotUploadUrl({
+        sellerId: session.uid,
+        contentType: body.contentType,
+        sizeBytes: body.sizeBytes,
+      });
       return NextResponse.json({ ok: true, data: presigned });
     }
 

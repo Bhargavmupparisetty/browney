@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isSellerProActive } from "@/config/plans";
 import { env } from "@/config/env";
 import { logger } from "@/lib/logger";
 import {
@@ -32,8 +33,9 @@ import {
   getSellerSecrets,
   resolveSellerByTelegramChatId,
   saveTelegramVerifiedPhone,
+  setTelegramSessionClosed,
 } from "@/modules/sellers/seller.service";
-import type { Product } from "@/types/domain";
+import type { Product, SellerProfile } from "@/types/domain";
 
 export const dynamic = "force-dynamic";
 
@@ -68,39 +70,68 @@ interface TelegramUpdate {
   };
 }
 
-function commandMenuHtml(
-  businessName: string,
-  slug: string,
-  shopLocation?: string | null
-): string {
-  const storeUrl = `${env.appUrl}/gloombook/${slug}`;
-  const cleanLocation = shopLocation?.trim();
-  return [
-    `<b>${escapeTelegramHtml(businessName)}</b>`,
-    `<a href="${escapeTelegramHtml(storeUrl)}">${escapeTelegramHtml(storeUrl)}</a>`,
+function buildConsoleHomeView(seller: SellerProfile): {
+  html: string;
+  keyboard: TelegramInlineButton[][];
+} {
+  const proActive = isSellerProActive(seller);
+  const cleanLocation = seller.shopLocation?.trim();
+  const storePath = `/gloombook/${seller.slug}`;
+  const publicStoreLink = env.appUrl.startsWith("https://")
+    ? `<a href="${escapeTelegramHtml(`${env.appUrl}${storePath}`)}">${escapeTelegramHtml(storePath)}</a>`
+    : `<code>${escapeTelegramHtml(storePath)}</code>`;
+
+  const html = [
+    `<b>${escapeTelegramHtml(seller.businessName)}</b> · Studio Console`,
+    `${publicStoreLink} · <i>${proActive ? "Studio Pro" : "Starter"}</i>`,
     ...(cleanLocation ? [`📍 ${escapeTelegramHtml(cleanLocation)}`] : []),
     ``,
-    `/pending — Unverified orders`,
-    `/stock — Update inventory`,
-    `/today — Today's sales`,
-    `/month — Monthly summary`,
-    `/analytics — Full overview`,
+    `Select an option below. Send <code>/exit</code> when finished.`,
   ].join("\n");
+
+  const keyboard: TelegramInlineButton[][] = [
+    [
+      { text: "⏳ Pending Orders", callback_data: "console:pending" },
+      { text: "📦 Inventory", callback_data: "console:stock" },
+    ],
+    [
+      { text: "☀️ Today's Sales", callback_data: "console:today" },
+      { text: "📊 Analytics", callback_data: "console:analytics" },
+    ],
+    [
+      { text: "🏆 Top Products", callback_data: "console:top" },
+      { text: "✖️ Exit", callback_data: "console:exit" },
+    ],
+  ];
+
+  return { html, keyboard };
 }
 
-function buildAnalyticsInlineKeyboard(): TelegramInlineButton[][] {
+function consoleNavRow(): TelegramInlineButton[] {
+  return [
+    { text: "← Console", callback_data: "console:home" },
+    { text: "✖️ Exit", callback_data: "console:exit" },
+  ];
+}
+
+function buildAnalyticsKeyboard(proActive: boolean): TelegramInlineButton[][] {
   return [
     [
-      { text: "📊 Full Analytics", callback_data: "anltab:overview" },
-      { text: "☀️ Today", callback_data: "anltab:today" },
-      { text: "🏆 Top 5", callback_data: "anltab:top" },
+      { text: "📊 Overview", callback_data: "console:analytics" },
+      { text: "☀️ Today", callback_data: "console:today" },
+      { text: "🏆 Top 5", callback_data: "console:top" },
     ],
-    [
-      {
-        text: "📬 Preview Month-End Closing DM",
-        callback_data: "anltab:eom",
-      },
-    ],
+    ...(proActive
+      ? [
+          [
+            {
+              text: "📬 Month-End Statement",
+              callback_data: "console:eom",
+            },
+          ],
+        ]
+      : []),
+    consoleNavRow(),
   ];
 }
 
@@ -110,57 +141,63 @@ function buildStockMessage(products: Product[]): {
 } {
   if (products.length === 0) {
     return {
-      html: `📦 <b>Catalog Empty</b>\nAdd your first product in the Gloombook Seller Studio.`,
-      keyboard: [],
+      html: [
+        `<b>Inventory</b>`,
+        ``,
+        `<i>Your catalog is empty. Add your first product in the Gloombook Seller Studio.</i>`,
+      ].join("\n"),
+      keyboard: [consoleNavRow()],
     };
   }
 
   const lines = [
-    `📦 <b>Live Inventory Manager</b>`,
-    `Adjust exact unit counts or toggle availability directly from Telegram:`,
+    `<b>Inventory Manager</b>`,
+    `<i>Tap below to adjust stock counts live:</i>`,
     ``,
   ];
   const keyboard: TelegramInlineButton[][] = [];
 
-  for (const p of products.slice(0, 10)) {
+  for (const p of products.slice(0, 8)) {
     const stockBadge = p.inStock
       ? p.stockCount !== null
-        ? `🟢 <b>${p.stockCount}</b> in stock`
+        ? `🟢 <code>${p.stockCount}</code> in stock`
         : `🟢 Unlimited`
-      : `🔴 Sold Out (0)`;
+      : `🔴 Sold Out`;
 
     lines.push(
-      `• <b>${escapeTelegramHtml(p.title)}</b> (${formatInr(p.priceInr)}) — ${stockBadge}`
+      `• <b>${escapeTelegramHtml(p.title)}</b> · <code>${formatInr(p.priceInr)}</code>\n  ${stockBadge}`
     );
 
-    const shortTitle = p.title.slice(0, 18);
-    // Row 1: Direct inventory count steppers + Exact count reply trigger
+    const shortTitle = p.title.slice(0, 16);
     keyboard.push([
-      { text: `➖1`, callback_data: `stkdelta:-1:${p.id}` },
+      { text: `−1`, callback_data: `stkdelta:-1:${p.id}` },
       {
         text: `${shortTitle} (${p.stockCount !== null ? p.stockCount : "∞"})`,
         callback_data: `stkprompt:${p.id}`,
       },
-      { text: `➕1`, callback_data: `stkdelta:1:${p.id}` },
-      { text: `➕5`, callback_data: `stkdelta:5:${p.id}` },
-    ]);
-    // Row 2: Quick Sold Out / Restock toggle + Set Exact Count button
-    keyboard.push([
+      { text: `+1`, callback_data: `stkdelta:1:${p.id}` },
       {
-        text: p.inStock ? `🔴 Mark Sold Out` : `🟢 Restock`,
+        text: p.inStock ? `Sold Out` : `Restock`,
         callback_data: `stock:${p.id}`,
-      },
-      {
-        text: `✏️ Set Exact Count`,
-        callback_data: `stkprompt:${p.id}`,
       },
     ]);
   }
+
+  keyboard.push(consoleNavRow());
 
   return {
     html: lines.join("\n"),
     keyboard,
   };
+}
+
+function buildClosedSessionHtml(businessName: string): string {
+  return [
+    `<b>Studio Console Closed</b> · ${escapeTelegramHtml(businessName)}`,
+    ``,
+    `Live buyer order alerts remain active automatically.`,
+    `Send <code>/start</code> anytime to open your console again.`,
+  ].join("\n");
 }
 
 export async function POST(request: Request) {
@@ -198,7 +235,7 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
 
-      // 1a. Order Payment Confirm / Reject / Undo
+      // 1a. Order Payment Confirm / Reject / Undo (Always active even if console closed)
       if (
         data.startsWith("confirm:") ||
         data.startsWith("reject:") ||
@@ -264,7 +301,8 @@ export async function POST(request: Request) {
             chatId,
             messageId: cq.message.message_id,
             html: [
-              `✅ <b>Answer Emailed &amp; Published to Storefront FAQ</b>`,
+              `✅ <b>Published to Storefront FAQ</b>`,
+              ``,
               `<b>Product:</b> ${escapeTelegramHtml(updated.productTitle)}`,
               `<b>Q:</b> ${escapeTelegramHtml(updated.question)}`,
               `<b>A:</b> ${escapeTelegramHtml(updated.answer || "")}`,
@@ -352,55 +390,204 @@ export async function POST(request: Request) {
             chatId,
             forceReply: true,
             html: [
-              `✏️ <b>Update Inventory Count</b> · <code>#SETSTOCK_${target.id}</code>`,
+              `<b>Set Exact Stock</b> · <code>#SETSTOCK_${target.id}</code>`,
               `<b>Product:</b> ${escapeTelegramHtml(target.title)}`,
-              `<b>Current Stock:</b> ${target.stockCount !== null ? target.stockCount : "Unlimited"}`,
+              `<b>Current:</b> ${target.stockCount !== null ? target.stockCount : "Unlimited"}`,
               ``,
-              `<i>Reply to this message with a whole number (e.g. <code>25</code> or <code>0</code>) or <code>unlimited</code>.</i>`,
+              `<i>Reply with a whole number (e.g. <code>25</code> or <code>0</code>) or <code>unlimited</code>.</i>`,
             ].join("\n"),
           });
         }
         return NextResponse.json({ ok: true });
       }
 
-      // 1f. Interactive Telegram Analytics Tabs (`anltab:overview|today|top|eom`)
-      if (data.startsWith("anltab:")) {
-        const tab = data.slice("anltab:".length);
+      // 1f. Unified Studio Console Navigation (`console:*` + legacy `anltab:*`)
+      if (data.startsWith("console:") || data.startsWith("anltab:")) {
+        const rawAction = data.startsWith("console:")
+          ? data.slice("console:".length)
+          : data.slice("anltab:".length);
+        const action = rawAction === "overview" ? "analytics" : rawAction;
+        const proActive = isSellerProActive(seller);
+
+        if (action === "exit") {
+          await setTelegramSessionClosed(seller.id, true);
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text: "Studio Console closed",
+          });
+          if (cq.message?.message_id) {
+            await editTelegramMessageText({
+              chatId,
+              messageId: cq.message.message_id,
+              html: buildClosedSessionHtml(seller.businessName),
+              inlineKeyboard: [],
+            });
+          }
+          return NextResponse.json({ ok: true });
+        }
+
+        // Re-ensure session is marked open on active button interaction
+        void setTelegramSessionClosed(seller.id, false);
+
+        if (action === "home") {
+          const homeView = buildConsoleHomeView(seller);
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text: "Console Home",
+          });
+          if (cq.message?.message_id) {
+            await editTelegramMessageText({
+              chatId,
+              messageId: cq.message.message_id,
+              html: homeView.html,
+              inlineKeyboard: homeView.keyboard,
+            });
+          }
+          return NextResponse.json({ ok: true });
+        }
+
+        if (action === "stock") {
+          const allProducts = await listSellerProducts(seller.id, {
+            bypassCache: true,
+          });
+          const view = buildStockMessage(allProducts);
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text: "Inventory loaded",
+          });
+          if (cq.message?.message_id) {
+            await editTelegramMessageText({
+              chatId,
+              messageId: cq.message.message_id,
+              html: view.html,
+              inlineKeyboard: view.keyboard,
+            });
+          }
+          return NextResponse.json({ ok: true });
+        }
+
+        if (action === "pending") {
+          const pendingOrders = await listSellerOrders(seller.id, "PENDING");
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text:
+              pendingOrders.length === 0
+                ? "0 pending orders"
+                : `${pendingOrders.length} pending order(s)`,
+          });
+
+          if (pendingOrders.length === 0) {
+            if (cq.message?.message_id) {
+              await editTelegramMessageText({
+                chatId,
+                messageId: cq.message.message_id,
+                html: [
+                  `<b>Pending Orders</b> · ${escapeTelegramHtml(seller.businessName)}`,
+                  ``,
+                  `✨ <b>All Clear</b> — 0 orders awaiting UTR verification.`,
+                ].join("\n"),
+                inlineKeyboard: [consoleNavRow()],
+              });
+            }
+            return NextResponse.json({ ok: true });
+          }
+
+          if (cq.message?.message_id) {
+            await editTelegramMessageText({
+              chatId,
+              messageId: cq.message.message_id,
+              html: [
+                `<b>Pending Orders (${pendingOrders.length})</b> · ${escapeTelegramHtml(seller.businessName)}`,
+                `<i>Sent ${Math.min(5, pendingOrders.length)} verification card(s) below:</i>`,
+              ].join("\n"),
+              inlineKeyboard: [consoleNavRow()],
+            });
+          }
+
+          for (const o of pendingOrders.slice(0, 5)) {
+            const shortRef = o.id.slice(0, 8).toUpperCase();
+            const screenshotLink =
+              o.signedScreenshotUrl && o.signedScreenshotUrl.startsWith("https://")
+                ? `\n<a href="${escapeTelegramHtml(o.signedScreenshotUrl)}">View Payment Screenshot</a>`
+                : "";
+
+            await sendTelegramMessage({
+              chatId,
+              html: [
+                `<b>Order #${shortRef}</b> · ${escapeTelegramHtml(o.productTitle)}`,
+                `Amount    <code>${formatInr(o.amountInr)}</code>`,
+                `UTR       <code>${escapeTelegramHtml(o.utrNumber)}</code>`,
+                `Buyer     ${escapeTelegramHtml(o.buyerName)} (${escapeTelegramHtml(o.buyerPhone)})`,
+                `Logged    ${escapeTelegramHtml(formatIstDateTime(o.createdAt))} IST${screenshotLink}`,
+              ].join("\n"),
+              inlineKeyboard: [
+                [
+                  {
+                    text: `✅ Confirm ${formatInr(o.amountInr)}`,
+                    callback_data: `confirm:${o.id}`,
+                  },
+                  {
+                    text: "❌ Not Received",
+                    callback_data: `reject:${o.id}`,
+                  },
+                ],
+              ],
+            });
+          }
+          return NextResponse.json({ ok: true });
+        }
+
+        if (action === "eom" && !proActive) {
+          await answerTelegramCallbackQuery({
+            callbackQueryId: cq.id,
+            text: "Month-End Closing Statement is available on Studio Pro.",
+            showAlert: true,
+          });
+          return NextResponse.json({ ok: true });
+        }
+
         const stats = await computeSellerAnalytics(seller.id);
         const { monthLabelIst } = getIstPeriodBounds();
-
         let html = "";
-        if (tab === "today") {
+
+        if (action === "today") {
           html = [
-            `☀️ <b>Today's Ledger (IST) — ${escapeTelegramHtml(seller.businessName)}</b>`,
-            `━━━━━━━━━━━━━━━━━━`,
-            `<b>Confirmed Income:</b> <code>${formatInr(stats.todayRevenueInr)}</code>`,
-            `<b>Confirmed Orders:</b> <code>${stats.todayConfirmedCount}</code>`,
-            `<b>Pending Queue:</b> <code>${stats.pendingOrdersCount}</code> (${formatInr(stats.pendingPipelineInr)})`,
+            `<b>Today's Sales</b> · ${escapeTelegramHtml(seller.businessName)}`,
+            `<i>Asia/Kolkata (IST)</i>`,
+            ``,
+            `Confirmed    <code>${formatInr(stats.todayRevenueInr)}</code>`,
+            `Orders       <code>${stats.todayConfirmedCount}</code>`,
+            `Pending      <code>${stats.pendingOrdersCount}</code> (${formatInr(stats.pendingPipelineInr)})`,
           ].join("\n");
-        } else if (tab === "top") {
+        } else if (action === "top") {
           const rows =
             stats.topProducts.length > 0
               ? stats.topProducts
                   .map(
                     (p, idx) =>
-                      `${idx + 1}. <b>${escapeTelegramHtml(p.title)}</b> — <code>${formatInr(p.revenueInr)}</code> (${p.unitsSold} sold)`
+                      `0${idx + 1}. <b>${escapeTelegramHtml(p.title)}</b>\n    <code>${formatInr(p.revenueInr)}</code> · ${p.unitsSold} sold`
                   )
                   .join("\n")
-              : "No confirmed sales recorded yet.";
-          html = `🏆 <b>Top 5 Products by Confirmed Revenue</b>\n━━━━━━━━━━━━━━━━━━\n${rows}`;
+              : "<i>No confirmed sales recorded yet.</i>";
+          html = [
+            `<b>Top Products</b> · ${escapeTelegramHtml(seller.businessName)}`,
+            `<i>Ranked by confirmed revenue</i>`,
+            ``,
+            rows,
+          ].join("\n");
         } else {
           html = buildTelegramMonthlyIncomeHtml({
             businessName: seller.businessName,
             monthLabelIst,
             stats,
-            isEndOfMonthClosing: tab === "eom",
+            isEndOfMonthClosing: action === "eom",
+            includeProTrends: proActive,
           });
         }
 
         await answerTelegramCallbackQuery({
           callbackQueryId: cq.id,
-          text: "Analytics updated",
+          text: "Updated",
         });
 
         if (cq.message?.message_id) {
@@ -408,7 +595,7 @@ export async function POST(request: Request) {
             chatId,
             messageId: cq.message.message_id,
             html,
-            inlineKeyboard: buildAnalyticsInlineKeyboard(),
+            inlineKeyboard: buildAnalyticsKeyboard(proActive),
           });
         }
         return NextResponse.json({ ok: true });
@@ -422,7 +609,7 @@ export async function POST(request: Request) {
     }
 
     // =========================================================================
-    // 2. Handle Direct Messages, `/start <token>`, Stock/Q&A Replies & Commands
+    // 2. Handle Direct Messages, `/start`, `/exit` & Stock/Q&A Replies
     // =========================================================================
     const msg = update.message;
     if (!msg) {
@@ -450,11 +637,19 @@ export async function POST(request: Request) {
         sellerId: seller.id,
         rawPhoneNumber: msg.contact.phone_number,
       });
+      await setTelegramSessionClosed(seller.id, false);
 
       await sendTelegramMessage({
         chatId,
-        html: `✅ <b>Phone verified</b>\n\nYou're all set. New order screenshots and alerts will arrive here.\n\n${commandMenuHtml(seller.businessName, seller.slug, seller.shopLocation)}`,
+        html: `✅ <b>Phone verified</b> — live order alerts are now active.`,
         removeReplyKeyboard: true,
+      });
+
+      const homeView = buildConsoleHomeView(seller);
+      await sendTelegramMessage({
+        chatId,
+        html: homeView.html,
+        inlineKeyboard: homeView.keyboard,
       });
       return NextResponse.json({ ok: true });
     }
@@ -463,10 +658,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    const text = msg.text.trim();
+    // Normalize mobile keyboard auto-space after slash ("/ start" -> "/start", "/ exit" -> "/exit")
+    const rawText = msg.text.trim();
+    const text = rawText.replace(/^\/\s+([a-zA-Z]+)/, "/$1");
+    const cmd = text.split(/\s+/)[0]?.split("@")[0]?.toLowerCase() || "";
 
-    // 2a. `/start <token>` account linking
-    if (text.startsWith("/start")) {
+    // 2a. `/start` (Account linking when token is present, or opens Studio Console)
+    if (cmd === "/start") {
       const parts = text.split(/\s+/);
       const token = parts[1];
 
@@ -480,7 +678,7 @@ export async function POST(request: Request) {
         if (!linkedSeller) {
           await sendTelegramMessage({
             chatId,
-            html: `<b>Link expired</b>\nOpen your Gloombook dashboard and tap <b>Connect Telegram</b> for a fresh link.`,
+            html: `<b>Link expired</b>\nOpen your Gloombook Seller Studio and tap <b>Connect Telegram</b> for a fresh link.`,
           });
           return NextResponse.json({ ok: true });
         }
@@ -506,29 +704,25 @@ export async function POST(request: Request) {
             chatId,
             html: [
               `<b>${escapeTelegramHtml(existingSeller.businessName)}</b>`,
-              ...(existingSeller.shopLocation?.trim()
-                ? [`📍 ${escapeTelegramHtml(existingSeller.shopLocation.trim())}`]
-                : []),
               ``,
-              `Please tap <b>Verify Phone Number</b> below to activate bot commands.`,
+              `Please tap <b>Verify Phone Number</b> below to activate your Studio Console.`,
               `<i>Kept private for account verification only.</i>`,
             ].join("\n"),
             requestContactButtonText: "Verify Phone Number",
           });
         } else {
+          await setTelegramSessionClosed(existingSeller.id, false);
+          const homeView = buildConsoleHomeView(existingSeller);
           await sendTelegramMessage({
             chatId,
-            html: commandMenuHtml(
-              existingSeller.businessName,
-              existingSeller.slug,
-              existingSeller.shopLocation
-            ),
+            html: homeView.html,
+            inlineKeyboard: homeView.keyboard,
           });
         }
       } else {
         await sendTelegramMessage({
           chatId,
-          html: `<b>Gloombook Seller Studio</b>\nOpen <a href="${escapeTelegramHtml(env.appUrl)}/dashboard">${escapeTelegramHtml(env.appUrl)}/dashboard</a> and tap <b>Connect Telegram</b> to link your store.`,
+          html: `<b>Gloombook Seller Studio</b>\nOpen your Seller Studio dashboard on the web and tap <b>Connect Telegram</b> to link your store.`,
         });
       }
       return NextResponse.json({ ok: true });
@@ -538,7 +732,7 @@ export async function POST(request: Request) {
     if (!seller) {
       await sendTelegramMessage({
         chatId,
-        html: `This Telegram account isn't linked to a store yet.\nOpen <b>/dashboard</b> and tap <b>Connect Telegram</b>.`,
+        html: `This Telegram account isn't linked to a store yet.\nOpen your Gloombook dashboard and tap <b>Connect Telegram</b>.`,
       });
       return NextResponse.json({ ok: true });
     }
@@ -550,7 +744,7 @@ export async function POST(request: Request) {
         html: [
           `<b>Phone verification required</b>`,
           ``,
-          `Tap <b>Verify Phone Number</b> below to unlock order alerts and commands.`,
+          `Tap <b>Verify Phone Number</b> below to unlock order alerts and your Studio Console.`,
           `<i>Your number stays private.</i>`,
         ].join("\n"),
         requestContactButtonText: "Verify Phone Number",
@@ -558,13 +752,22 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
-    // 2b. Reply Handlers: Exact Inventory Update (`#SETSTOCK_<id>`) OR Buyer Q&A Reply
+    // 2b. `/exit` — Closes the interactive Studio Console cleanly
+    if (cmd === "/exit") {
+      await setTelegramSessionClosed(seller.id, true);
+      await sendTelegramMessage({
+        chatId,
+        html: buildClosedSessionHtml(seller.businessName),
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // 2c. Reply Handlers: Exact Inventory Update (`#SETSTOCK_<id>`) OR Buyer Q&A Reply
     if (msg.reply_to_message && !text.startsWith("/")) {
       const repliedText =
         msg.reply_to_message.text || msg.reply_to_message.caption || "";
 
-      // Check if replying to an Exact Inventory Count prompt
-      const stockMatch = repliedText.match(/#SETSTOCK_([0-9a-fA-F-]{36})/);
+      const stockMatch = repliedText.match(/#SETSTOCK_([A-Za-z0-9_-]{6,64})/);
       if (stockMatch?.[1]) {
         const productId = stockMatch[1];
         const lower = text.toLowerCase();
@@ -578,7 +781,7 @@ export async function POST(request: Request) {
         ) {
           await sendTelegramMessage({
             chatId,
-            html: `⚠️ Please reply with a valid whole number between <code>0</code> and <code>100000</code>, or <code>unlimited</code>.`,
+            html: `Please reply with a whole number between <code>0</code> and <code>100000</code>, or <code>unlimited</code>.`,
           });
           return NextResponse.json({ ok: true });
         }
@@ -592,19 +795,22 @@ export async function POST(request: Request) {
         await sendTelegramMessage({
           chatId,
           html: [
-            `✅ <b>Inventory Updated Live</b>`,
+            `✅ <b>Stock Updated</b>`,
             `<b>Product:</b> ${escapeTelegramHtml(updatedProduct.title)}`,
-            `<b>New Stock:</b> ${
+            `<b>Stock:</b> ${
               updatedProduct.stockCount !== null
-                ? `${updatedProduct.stockCount} units`
+                ? `<code>${updatedProduct.stockCount}</code> units`
                 : "Unlimited"
             } (${updatedProduct.inStock ? "🟢 In Stock" : "🔴 Sold Out"})`,
           ].join("\n"),
+          inlineKeyboard: [
+            [{ text: "📦 Back to Inventory", callback_data: "console:stock" }],
+            consoleNavRow(),
+          ],
         });
         return NextResponse.json({ ok: true });
       }
 
-      // Otherwise check if replying to a Buyer Q&A inquiry
       const qnaId = await resolveQnaIdByTelegramReply({
         sellerId: seller.id,
         repliedToMessageId: msg.reply_to_message.message_id,
@@ -622,6 +828,7 @@ export async function POST(request: Request) {
           chatId,
           html: [
             `✉️ <b>Reply Emailed to Buyer</b>`,
+            ``,
             `<b>Product:</b> ${escapeTelegramHtml(answered.productTitle)}`,
             `<b>Q:</b> ${escapeTelegramHtml(answered.question)}`,
             `<b>A:</b> ${escapeTelegramHtml(answered.answer || "")}`,
@@ -629,7 +836,7 @@ export async function POST(request: Request) {
           inlineKeyboard: [
             [
               {
-                text: "🌐 Publish Answer to Storefront FAQ",
+                text: "🌐 Publish to Storefront FAQ",
                 callback_data: `pubqna:${answered.id}`,
               },
             ],
@@ -639,131 +846,21 @@ export async function POST(request: Request) {
       }
     }
 
-    // 2c. Slash Commands (`/analytics`, `/today`, `/month`, `/top`, `/pending`, `/stock`)
-    const cmd = text.split(/\s+/)[0]?.split("@")[0]?.toLowerCase();
-
-    if (cmd === "/analytics" || cmd === "/month") {
-      const stats = await computeSellerAnalytics(seller.id);
-      const { monthLabelIst } = getIstPeriodBounds();
+    // 2d. If session was closed via `/exit`, keep idle without running heavy Firestore queries
+    if (sellerSecrets.telegramSessionClosed) {
       await sendTelegramMessage({
         chatId,
-        html: buildTelegramMonthlyIncomeHtml({
-          businessName: seller.businessName,
-          monthLabelIst,
-          stats,
-          isEndOfMonthClosing: false,
-        }),
-        inlineKeyboard: buildAnalyticsInlineKeyboard(),
+        html: `Studio Console is closed. Send <code>/start</code> to open your interactive controls.`,
       });
       return NextResponse.json({ ok: true });
     }
 
-    if (cmd === "/today") {
-      const stats = await computeSellerAnalytics(seller.id);
-      await sendTelegramMessage({
-        chatId,
-        html: [
-          `☀️ <b>Today's Ledger (IST) — ${escapeTelegramHtml(seller.businessName)}</b>`,
-          `━━━━━━━━━━━━━━━━━━`,
-          `<b>Confirmed Income:</b> <code>${formatInr(stats.todayRevenueInr)}</code>`,
-          `<b>Confirmed Orders:</b> <code>${stats.todayConfirmedCount}</code>`,
-          `<b>Pending Verification:</b> <code>${stats.pendingOrdersCount}</code> (${formatInr(stats.pendingPipelineInr)})`,
-        ].join("\n"),
-        inlineKeyboard: buildAnalyticsInlineKeyboard(),
-      });
-      return NextResponse.json({ ok: true });
-    }
-
-    if (cmd === "/top") {
-      const stats = await computeSellerAnalytics(seller.id);
-      if (stats.topProducts.length === 0) {
-        await sendTelegramMessage({
-          chatId,
-          html: `🏆 <b>Top Products</b>\nNo confirmed sales recorded yet.`,
-        });
-        return NextResponse.json({ ok: true });
-      }
-
-      const lines = [
-        `🏆 <b>Top Products by Confirmed Revenue</b>`,
-        `━━━━━━━━━━━━━━━━━━`,
-      ];
-      stats.topProducts.forEach((p, idx) => {
-        lines.push(
-          `${idx + 1}. <b>${escapeTelegramHtml(p.title)}</b> — <code>${formatInr(p.revenueInr)}</code> (${p.unitsSold} sold)`
-        );
-      });
-
-      await sendTelegramMessage({
-        chatId,
-        html: lines.join("\n"),
-        inlineKeyboard: buildAnalyticsInlineKeyboard(),
-      });
-      return NextResponse.json({ ok: true });
-    }
-
-    if (cmd === "/pending") {
-      const pendingOrders = await listSellerOrders(seller.id, "PENDING");
-      if (pendingOrders.length === 0) {
-        await sendTelegramMessage({
-          chatId,
-          html: `✨ <b>All Clear</b> — You have 0 pending orders awaiting verification.`,
-        });
-        return NextResponse.json({ ok: true });
-      }
-
-      await sendTelegramMessage({
-        chatId,
-        html: `⏳ <b>${pendingOrders.length} Unverified Order(s)</b> — Showing up to 5 most recent:`,
-      });
-
-      for (const o of pendingOrders.slice(0, 5)) {
-        const shortRef = o.id.slice(0, 8).toUpperCase();
-        const screenshotLink = o.signedScreenshotUrl
-          ? `\n<a href="${escapeTelegramHtml(o.signedScreenshotUrl)}">View Payment Screenshot</a>`
-          : "";
-
-        await sendTelegramMessage({
-          chatId,
-          html: [
-            `🧾 <b>Order #${shortRef}</b> · ${escapeTelegramHtml(o.productTitle)}`,
-            `<b>Amount:</b> <code>${formatInr(o.amountInr)}</code> · <b>UTR:</b> <code>${escapeTelegramHtml(o.utrNumber)}</code>`,
-            `<b>Buyer:</b> ${escapeTelegramHtml(o.buyerName)} (${escapeTelegramHtml(o.buyerPhone)})`,
-            `<b>Logged:</b> ${escapeTelegramHtml(formatIstDateTime(o.createdAt))} IST${screenshotLink}`,
-          ].join("\n"),
-          inlineKeyboard: [
-            [
-              {
-                text: `✅ Confirm ${formatInr(o.amountInr)}`,
-                callback_data: `confirm:${o.id}`,
-              },
-              {
-                text: "❌ Not Received",
-                callback_data: `reject:${o.id}`,
-              },
-            ],
-          ],
-        });
-      }
-      return NextResponse.json({ ok: true });
-    }
-
-    if (cmd === "/stock") {
-      const products = await listSellerProducts(seller.id, {
-        bypassCache: true,
-      });
-      const view = buildStockMessage(products);
-      await sendTelegramMessage({
-        chatId,
-        html: view.html,
-        inlineKeyboard: view.keyboard,
-      });
-      return NextResponse.json({ ok: true });
-    }
-
+    // Otherwise open the unified Studio Console button menu
+    const homeView = buildConsoleHomeView(seller);
     await sendTelegramMessage({
       chatId,
-      html: commandMenuHtml(seller.businessName, seller.slug),
+      html: homeView.html,
+      inlineKeyboard: homeView.keyboard,
     });
 
     return NextResponse.json({ ok: true });

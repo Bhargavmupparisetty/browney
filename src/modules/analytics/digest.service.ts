@@ -1,3 +1,4 @@
+import { isSellerProActive } from "@/config/plans";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { logger } from "@/lib/logger";
 import {
@@ -23,16 +24,24 @@ export function buildTelegramMonthlyIncomeHtml(params: {
   monthLabelIst: string;
   stats: SellerAnalyticsSummary;
   isEndOfMonthClosing: boolean;
+  includeProTrends?: boolean;
 }): string {
-  const { businessName, monthLabelIst, stats, isEndOfMonthClosing } = params;
+  const {
+    businessName,
+    monthLabelIst,
+    stats,
+    isEndOfMonthClosing,
+    includeProTrends = false,
+  } = params;
+
   const growthText =
     stats.momGrowthPercent !== null
-      ? `${stats.momGrowthPercent >= 0 ? "+" : ""}${stats.momGrowthPercent}% vs previous month`
-      : "First active month on Gloombook";
+      ? `${stats.momGrowthPercent >= 0 ? "+" : ""}${stats.momGrowthPercent}% vs last month`
+      : "First active month";
 
   const heading = isEndOfMonthClosing
-    ? `📬 <b>Month-End Income Statement · ${escapeTelegramHtml(monthLabelIst)}</b>`
-    : `📊 <b>Telegram Analytics · ${escapeTelegramHtml(monthLabelIst)} (IST)</b>`;
+    ? `<b>Month-End Closing Statement</b> · ${escapeTelegramHtml(monthLabelIst)}`
+    : `<b>Studio Analytics</b> · ${escapeTelegramHtml(monthLabelIst)}`;
 
   const topLines =
     stats.topProducts.length > 0
@@ -40,27 +49,56 @@ export function buildTelegramMonthlyIncomeHtml(params: {
           .slice(0, 3)
           .map(
             (p, idx) =>
-              `  ${idx + 1}. ${escapeTelegramHtml(p.title)} — <code>${formatInr(p.revenueInr)}</code> (${p.unitsSold} sold)`
+              `0${idx + 1}. <b>${escapeTelegramHtml(p.title)}</b>\n    <code>${formatInr(p.revenueInr)}</code> · ${p.unitsSold} sold`
           )
           .join("\n")
-      : "  No confirmed orders recorded this month yet.";
+      : "<i>No confirmed orders recorded yet.</i>";
+
+  let proTrendBlock = "";
+  if (includeProTrends) {
+    const recent7 = (stats.dailyTrends || []).slice(-7);
+    const maxRev = Math.max(...recent7.map((d) => d.revenueInr), 0);
+    if (recent7.length > 0) {
+      const chartRows = recent7.map((d) => {
+        const filled =
+          maxRev > 0 && d.revenueInr > 0
+            ? Math.max(1, Math.round((d.revenueInr / maxRev) * 7))
+            : 0;
+        const bar = "▰".repeat(filled) + "▱".repeat(7 - filled);
+        const dayStr = d.label.padEnd(6, " ");
+        const revStr = formatInr(d.revenueInr);
+        return `${dayStr} ${bar}  ${d.orders} · ${revStr}`;
+      });
+      proTrendBlock = [
+        ``,
+        `<b>7-Day Trend</b>`,
+        `<pre>${escapeTelegramHtml(chartRows.join("\n"))}</pre>`,
+      ].join("\n");
+    }
+  } else {
+    proTrendBlock = `\n<i>Studio Pro unlocks the 7-day sales graph &amp; Month-End Statement.</i>`;
+  }
 
   return [
     heading,
-    `<b>Store:</b> ${escapeTelegramHtml(businessName)}`,
-    `━━━━━━━━━━━━━━━━━━`,
-    `<b>Total Month Income:</b> <code>${formatInr(stats.monthRevenueInr)}</code>`,
-    `<b>Confirmed Orders:</b> <code>${stats.monthConfirmedCount}</code> (${escapeTelegramHtml(growthText)})`,
-    `<b>Avg. Order Value:</b> <code>${formatInr(stats.averageOrderValueInr)}</code>`,
-    `<b>Today's Income:</b> <code>${formatInr(stats.todayRevenueInr)}</code> (${stats.todayConfirmedCount} orders)`,
-    `<b>Lifetime Confirmed:</b> <code>${formatInr(stats.lifetimeRevenueInr)}</code>`,
-    `<b>Pending Verification:</b> <code>${stats.pendingOrdersCount}</code> (${formatInr(stats.pendingPipelineInr)})`,
+    `${escapeTelegramHtml(businessName)} · <i>IST</i>`,
     ``,
-    `<b>Top Sellers:</b>`,
+    `<b>This Month</b>`,
+    `Revenue      <code>${formatInr(stats.monthRevenueInr)}</code>`,
+    `Confirmed    <code>${stats.monthConfirmedCount}</code> (${escapeTelegramHtml(growthText)})`,
+    `Avg Order    <code>${formatInr(stats.averageOrderValueInr)}</code>`,
+    ``,
+    `<b>Snapshot</b>`,
+    `Today        <code>${formatInr(stats.todayRevenueInr)}</code> (${stats.todayConfirmedCount} orders)`,
+    `Lifetime     <code>${formatInr(stats.lifetimeRevenueInr)}</code> (${stats.lifetimeConfirmedCount} orders)`,
+    `Pending      <code>${stats.pendingOrdersCount}</code> (${formatInr(stats.pendingPipelineInr)})`,
+    ``,
+    `<b>Top Products</b>`,
     topLines,
-    ``,
-    `<i>0% commission deducted · 100% settled directly to your UPI bank account.</i>`,
-  ].join("\n");
+    proTrendBlock,
+  ]
+    .filter((line) => line !== undefined)
+    .join("\n");
 }
 
 /**
@@ -124,13 +162,14 @@ export async function dispatchEndOfMonthTelegramDigests(options?: {
         computeSellerAnalytics(secrets.sellerId),
       ]);
 
-      if (!seller) continue;
+      if (!seller || !isSellerProActive(seller)) continue;
 
       const html = buildTelegramMonthlyIncomeHtml({
         businessName: seller.businessName,
         monthLabelIst: bounds.monthLabelIst,
         stats,
         isEndOfMonthClosing: true,
+        includeProTrends: true,
       });
 
       const sendResults = await Promise.all(

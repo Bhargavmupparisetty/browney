@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import { FieldValue } from "firebase-admin/firestore";
 import { CACHE_TTLS } from "@/config/constants";
 import { capabilities } from "@/config/env";
-import { getRedisClient, withCache } from "@/lib/cache/upstash";
+import { cacheKeys, getRedisClient, withCache } from "@/lib/cache/upstash";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { logger } from "@/lib/logger";
 import { getIstPeriodBounds } from "@/lib/time";
@@ -157,7 +157,7 @@ async function fetchRankedStudiosForMonth(
 
   const hydrated = await Promise.all(
     entries.map(async (entry) => {
-      const seller = await getSellerById(entry.sellerId).catch(() => null);
+      const seller = await getSellerById(entry.sellerId, true).catch(() => null);
       if (!seller || seller.suspended) return null;
       return { seller, visits: Number(entry.visits) || 0 };
     })
@@ -188,7 +188,7 @@ export async function getTopVisitedStudiosForHomepage(
     };
   }
 
-  const cacheKey = `gb:v1:leaderboard:top10:${prevYearMonthKeyIst}`;
+  const cacheKey = cacheKeys.topStudiosLeaderboard(prevYearMonthKeyIst);
 
   try {
     return await withCache(

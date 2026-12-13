@@ -13,6 +13,10 @@ import {
   Star,
   XCircle,
 } from "lucide-react";
+import {
+  getStorefrontTemplate,
+  type StorefrontTemplate,
+} from "@/config/storefront-templates";
 import { describeSellerPresence, formatInr, formatIstDateTime } from "@/lib/time";
 import { TopAmbientAurora } from "@/components/ui/BrandIcons";
 import type { OrderStatus, ProductType } from "@/types/domain";
@@ -46,6 +50,7 @@ export interface PublicReceiptData {
     shopLocation?: string;
     shopMapUrl?: string;
     contactPhone?: string;
+    template?: StorefrontTemplate;
   };
 }
 
@@ -138,18 +143,30 @@ export function LiveOrderReceiptClient({
     receipt.seller.lastActiveAt,
     receipt.seller.avgConfirmationMinutes
   );
+  const selectedTheme = getStorefrontTemplate(receipt.seller.template);
+  const themeStyles = selectedTheme.styles;
+  const isPerformance = selectedTheme.id === "PERFORMANCE_PRO";
 
   return (
-    <main className="relative isolate min-h-screen overflow-hidden bg-white px-5 py-12 text-[#0F172A] sm:py-16">
+    <main className={`relative isolate min-h-screen overflow-hidden px-5 py-12 sm:py-16 ${themeStyles.page}`}>
       <TopAmbientAurora />
-      <div className="animate-fade-up mx-auto max-w-xl overflow-hidden rounded-2xl border border-slate-200/80 bg-white/95 shadow-lg shadow-slate-900/[0.04] backdrop-blur-xs">
+      <div className={`animate-fade-up mx-auto max-w-xl overflow-hidden ${themeStyles.surface}`}>
         {/* Header */}
-        <div className="border-b border-slate-200/80 bg-[#FAFAFC] px-5 py-5 sm:px-8 sm:py-6">
-          <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
-            <span>Order Receipt</span>
+        <div className={`px-5 py-5 sm:px-8 sm:py-6 ${themeStyles.topBar}`}>
+          <div className={`flex items-center justify-between text-xs font-medium ${isPerformance ? "text-slate-300" : themeStyles.muted}`}>
+            <div className="flex items-center gap-2.5">
+              <Link
+                href={`/gloombook/${receipt.seller.slug}`}
+                aria-label={`Back to ${receipt.seller.businessName}`}
+                className={`p-1 transition-opacity hover:opacity-75 ${themeStyles.topBarText}`}
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </Link>
+              <span>Order Receipt</span>
+            </div>
             <span className="font-mono-tabular">#{receipt.shortRef}</span>
           </div>
-          <h1 className="font-display-brief mt-1.5 text-2xl font-bold text-[#0F172A] sm:text-3xl">
+          <h1 className={`mt-1.5 text-2xl sm:text-3xl ${themeStyles.title} ${themeStyles.topBarText}`}>
             {receipt.seller.businessName}
           </h1>
 
@@ -359,14 +376,6 @@ export function LiveOrderReceiptClient({
         {/* Footer Actions */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200/80 bg-[#FAFAFC] px-5 py-4 sm:px-8">
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              href={`/gloombook/${receipt.seller.slug}`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#F5F5F7] px-3.5 text-xs font-medium text-[#0F172A] transition-colors hover:bg-[#E8E8ED]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              Back to Store
-            </Link>
-
             <button
               type="button"
               onClick={handleCopyReceiptLink}

@@ -3,23 +3,36 @@ import QRCode from "qrcode";
 import { describe, expect, it } from "vitest";
 import * as webpush from "web-push";
 import { SAFEGUARD_LIMITS } from "@/config/constants";
+import {
+  computeNextPlanExpiry,
+  getSellerPlanStatus,
+  PLAN_LIMITS,
+  PLAN_PRICING,
+  resolveEffectiveStorefrontTheme,
+} from "@/config/plans";
+import { normalizeStorefrontTemplate } from "@/config/storefront-templates";
 import { aggregateOrdersForAnalytics } from "@/modules/analytics/analytics.service";
 import {
   acquireVisitDedupSlot,
   hashVisitorIdentifier,
 } from "@/modules/analytics/studio-visits.service";
 import { checkMemoryRateLimit } from "@/lib/cache/ratelimit";
+import { csvCell, sanitizeSpreadsheetText } from "@/lib/export/seller-reports";
 import {
   assertTenantScreenshotKey,
   detectImageMimeFromMagicBytes,
+  detectVideoMimeFromMagicBytes,
 } from "@/lib/storage/r2";
+import { extractUtrFromText } from "@/lib/storage/screenshot-ocr";
 import { formatByteSize, getCompressionPreset } from "@/lib/storage/image-webp";
 import { getIstPeriodBounds } from "@/lib/time";
 import {
+  isPlainLocationText,
   isValidGoogleMapsUrl,
   isValidHttpUrl,
   isValidInstagramInput,
   isValidUpiId,
+  normalizeGoogleMapsInput,
   parseUpiQrPayload,
 } from "@/lib/validation";
 import {
@@ -27,6 +40,7 @@ import {
   createOrderInputSchema,
   DEFAULT_TELEGRAM_PREFS,
   getLinkedTelegramChats,
+  getProductMediaItems,
   mergeVerifiedEmailEntries,
   normalizeTelegramPrefs,
   productInputSchema,
@@ -225,6 +239,32 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
       shopMapUrl: "https://not-google-maps.example/place",
     });
     expect(badMaps.success).toBe(false);
+
+    // Plain location text or bare maps.app.goo.gl links auto-normalize cleanly without demanding a raw Maps URL
+    expect(isPlainLocationText("Indiranagar, Bengaluru")).toBe(true);
+    expect(isPlainLocationText("https://maps.app.goo.gl/abc123")).toBe(false);
+    expect(normalizeGoogleMapsInput("maps.app.goo.gl/abc123")).toBe(
+      "https://maps.app.goo.gl/abc123"
+    );
+    expect(normalizeGoogleMapsInput("12.9716, 77.5946")).toBe(
+      "https://www.google.com/maps?q=12.9716,77.5946"
+    );
+
+    const plainLocationInMapField = sellerProfileInputSchema.safeParse({
+      slug: "bombay-archive",
+      businessName: "Bombay Archive",
+      contactEmail: "hello@bombayarchive.in",
+      contactPhone: "9876543210",
+      upiId: "bombay@okaxis",
+      upiQrUrl: "/api/storage/public/public/seller/upi/qr.webp",
+      shopMapUrl: "Indiranagar 100ft Road, Bengaluru",
+    });
+    expect(plainLocationInMapField.success).toBe(true);
+    if (plainLocationInMapField.success) {
+      expect(plainLocationInMapField.data.shopMapUrl).toContain(
+        "https://www.google.com/maps/search/?api=1&query="
+      );
+    }
   });
 
   it("decodes genuine UPI QR matrices via jsQR and rejects non-UPI payloads", () => {
@@ -289,7 +329,7 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
 
     const tooManyImages = productInputSchema.safeParse({
       title: "Bandhani Dupatta",
-      description: "Too many photos test",
+      description: "Too many photos test (> 5 max media)",
       priceInr: 899,
       imageUrl: "/api/storage/public/public/seller/products/img1.webp",
       imageUrls: [
@@ -297,6 +337,8 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
         "/api/storage/public/public/seller/products/img2.webp",
         "/api/storage/public/public/seller/products/img3.webp",
         "/api/storage/public/public/seller/products/img4.webp",
+        "/api/storage/public/public/seller/products/img5.webp",
+        "/api/storage/public/public/seller/products/img6.webp",
       ],
       productType: "PHYSICAL",
     });
@@ -625,5 +667,182 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
     expect(
       await acquireVisitDedupSlot("seller_top_1", ipHashA, t0 + 6 * 60 * 60 * 1000 + 1000)
     ).toBe(true);
+  });
+
+  it("extracts 12-digit UTRs from UPI app OCR text and skips timestamps", () => {
+    expect(
+      extractUtrFromText("Payment successful\nUPI transaction ID\n4345 1298 7654\nGoogle Pay")
+    ).toBe("434512987654");
+    expect(extractUtrFromText("PhonePe\nUTR: 512345678901\nPaid ₹899")).toBe(
+      "512345678901"
+    );
+    expect(
+      extractUtrFromText("Timestamp 202612131430\nRef No 609876543210")
+    ).toBe("609876543210");
+    expect(extractUtrFromText("202612131430\n598765432109")).toBe("598765432109");
+    expect(extractUtrFromText("No reference number here")).toBeNull();
+  });
+
+  it("verifies real video magic bytes (MP4, MOV, WebM) and rejects spoofed files", () => {
+    const mp4 = new Uint8Array([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d,
+    ]);
+    const mov = new Uint8Array([
+      0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20,
+    ]);
+    const webm = new Uint8Array([
+      0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
+    ]);
+    const spoofed = new TextEncoder().encode("<html>not a video</html>");
+
+    expect(detectVideoMimeFromMagicBytes(mp4)).toBe("video/mp4");
+    expect(detectVideoMimeFromMagicBytes(mov)).toBe("video/quicktime");
+    expect(detectVideoMimeFromMagicBytes(webm)).toBe("video/webm");
+    expect(detectVideoMimeFromMagicBytes(spoofed)).toBeNull();
+    expect(detectVideoMimeFromMagicBytes(new Uint8Array([0, 1, 2]))).toBeNull();
+  });
+
+  it("normalizes legacy storefront themes into the 9 core themes cleanly", () => {
+    expect(normalizeStorefrontTemplate("APPLE_MINIMAL")).toBe("MINIMAL_STUDIO");
+    expect(normalizeStorefrontTemplate("AMAZON_MARKET")).toBe("PASTEL_CURIO");
+    expect(normalizeStorefrontTemplate("GLOOMBOOK_GALLERY")).toBe("WARM_EDITORIAL");
+    expect(normalizeStorefrontTemplate("NIKE_EDITORIAL")).toBe("STREET_DROP");
+    expect(normalizeStorefrontTemplate("NEON_MARKET")).toBe("STREET_DROP");
+    expect(normalizeStorefrontTemplate("PASTEL_CURIO")).toBe("PASTEL_CURIO");
+    expect(normalizeStorefrontTemplate("TECH_MODULAR")).toBe("TECH_MODULAR");
+    expect(normalizeStorefrontTemplate("PERFORMANCE_PRO")).toBe("PERFORMANCE_PRO");
+    expect(normalizeStorefrontTemplate("ATELIER_GALLERY")).toBe("ATELIER_GALLERY");
+    expect(normalizeStorefrontTemplate("PHYGITAL_LAB")).toBe("PHYGITAL_LAB");
+    expect(normalizeStorefrontTemplate("INDIE_ZINE")).toBe("INDIE_ZINE");
+    expect(normalizeStorefrontTemplate(null)).toBe("MINIMAL_STUDIO");
+    expect(normalizeStorefrontTemplate(undefined)).toBe("MINIMAL_STUDIO");
+  });
+
+  it("neutralizes spreadsheet formula injection in CSV and Excel cells", () => {
+    expect(sanitizeSpreadsheetText('=HYPERLINK("https://evil.test","Click")')).toBe(
+      `'=HYPERLINK("https://evil.test","Click")`
+    );
+    expect(sanitizeSpreadsheetText("+1+1")).toBe("'+1+1");
+    expect(sanitizeSpreadsheetText("-2+3")).toBe("'-2+3");
+    expect(sanitizeSpreadsheetText("@SUM(A1:A2)")).toBe("'@SUM(A1:A2)");
+    expect(sanitizeSpreadsheetText("Ananya Sharma")).toBe("Ananya Sharma");
+    expect(csvCell("=CMD|' /C calc'!A0")).toBe("'=CMD|' /C calc'!A0");
+    expect(csvCell(1450)).toBe("1450");
+  });
+
+  it("enforces Starter (20 products, 1 photo) vs Studio Pro (₹199/mo or ₹149/mo × 6m, 5 mixed media) plan rules and early-renewal extension", () => {
+    expect(PLAN_LIMITS.FREE.maxProducts).toBe(20);
+    expect(PLAN_LIMITS.FREE.maxMediaPerProduct).toBe(1);
+    expect(PLAN_LIMITS.PRO.maxMediaPerProduct).toBe(5);
+    expect(PLAN_PRICING.MONTHLY.totalAmountInr).toBe(199);
+    expect(PLAN_PRICING.SIX_MONTHS.pricePerMonthInr).toBe(149);
+    expect(PLAN_PRICING.SIX_MONTHS.totalAmountInr).toBe(894);
+
+    const nowMs = Date.parse("2026-12-13T10:00:00.000Z");
+    const activeProExpiry = "2026-12-16T10:00:00.000Z"; // 3 days left
+    const status = getSellerPlanStatus(
+      { planTier: "PRO", planExpiresAt: activeProExpiry },
+      nowMs
+    );
+    expect(status.isPro).toBe(true);
+    expect(status.daysRemaining).toBe(3);
+    expect(status.isExpiringSoon).toBe(true);
+
+    // Early renewal extends on top of active remaining expiry (Dec 16 + 180d)
+    const extended = computeNextPlanExpiry({
+      cycle: "SIX_MONTHS",
+      currentExpiresAt: activeProExpiry,
+      nowMs,
+    });
+    expect(Date.parse(extended)).toBe(
+      Date.parse(activeProExpiry) + 180 * 24 * 60 * 60 * 1000
+    );
+
+    // Expired Pro falls back gracefully to Free theme without deleting saved Pro theme
+    const expiredPro = {
+      planTier: "PRO" as const,
+      planExpiresAt: "2026-12-10T10:00:00.000Z",
+      template: "INDIE_ZINE" as const,
+    };
+    expect(getSellerPlanStatus(expiredPro, nowMs).isPro).toBe(false);
+    expect(getSellerPlanStatus(expiredPro, nowMs).isExpiredPro).toBe(true);
+    expect(resolveEffectiveStorefrontTheme(expiredPro, nowMs)).toBe("MINIMAL_STUDIO");
+    expect(
+      resolveEffectiveStorefrontTheme(
+        { ...expiredPro, planExpiresAt: activeProExpiry },
+        nowMs
+      )
+    ).toBe("INDIE_ZINE");
+  });
+
+  it("supports up to 5 mixed photos and videos per product and rejects >5 or 0 media items", () => {
+    const mixedFive = productInputSchema.safeParse({
+      title: "Handcrafted Brass Lamp",
+      description: "Solid spun brass pendant lamp",
+      priceInr: 3499,
+      imageUrls: [
+        "/api/storage/public/public/s1/products/1.webp",
+        "/api/storage/public/public/s1/products/2.webp",
+        "/api/storage/public/public/s1/products/3.webp",
+      ],
+      videoUrls: [
+        "/api/storage/public/public/s1/products/v1.mp4",
+        "/api/storage/public/public/s1/products/v2.webm",
+      ],
+      productType: "PHYSICAL",
+    });
+    expect(mixedFive.success).toBe(true);
+
+    const videoOnly = productInputSchema.safeParse({
+      title: "Drop Reel Item",
+      description: "Showcased with 2 studio videos",
+      priceInr: 999,
+      imageUrls: [],
+      videoUrls: [
+        "/api/storage/public/public/s1/products/v1.mp4",
+        "/api/storage/public/public/s1/products/v2.mp4",
+      ],
+      productType: "PHYSICAL",
+    });
+    expect(videoOnly.success).toBe(true);
+
+    const tooMany = productInputSchema.safeParse({
+      title: "Too Many Media",
+      description: "4 photos + 2 videos = 6 (> 5 limit)",
+      priceInr: 999,
+      imageUrls: [
+        "/api/storage/public/public/s1/products/1.webp",
+        "/api/storage/public/public/s1/products/2.webp",
+        "/api/storage/public/public/s1/products/3.webp",
+        "/api/storage/public/public/s1/products/4.webp",
+      ],
+      videoUrls: [
+        "/api/storage/public/public/s1/products/v1.mp4",
+        "/api/storage/public/public/s1/products/v2.mp4",
+      ],
+    });
+    expect(tooMany.success).toBe(false);
+
+    const none = productInputSchema.safeParse({
+      title: "Empty Media",
+      description: "0 photos and 0 videos",
+      priceInr: 499,
+      imageUrl: "",
+      imageUrls: [],
+      videoUrls: [],
+    });
+    expect(none.success).toBe(false);
+
+    const normalizedMedia = getProductMediaItems({
+      imageUrl: "/api/storage/public/public/s1/products/1.webp",
+      imageUrls: [
+        "/api/storage/public/public/s1/products/1.webp",
+        "/api/storage/public/public/s1/products/2.webp",
+      ],
+      videoUrls: ["/api/storage/public/public/s1/products/v1.mp4"],
+    });
+    expect(normalizedMedia).toHaveLength(3);
+    expect(normalizedMedia[0]?.kind).toBe("image");
+    expect(normalizedMedia[2]?.kind).toBe("video");
   });
 });

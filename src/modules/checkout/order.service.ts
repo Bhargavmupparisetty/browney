@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { cacheDel, cacheKeys } from "@/lib/cache/upstash";
+import { isSellerProActive } from "@/config/plans";
 import { AppError } from "@/lib/errors";
 import { getAdminDb } from "@/lib/firebase/admin";
 import {
@@ -120,7 +121,7 @@ export async function createCheckoutIntent(rawInput: unknown): Promise<{
   const linkedChats = getLinkedTelegramChats(secrets);
   const tgPrefs = normalizeTelegramPrefs(secrets?.telegramPrefs);
 
-  if (linkedChats.length > 0 && tgPrefs.liveBuyerPings) {
+  if (linkedChats.length > 0 && tgPrefs.liveBuyerPings && isSellerProActive(seller)) {
     const itemLabel = [
       `${qty > 1 ? `${qty}× ` : ""}${escapeTelegramHtml(product.title)}`,
       selectedVariant ? `(${escapeTelegramHtml(selectedVariant)})` : "",
@@ -548,6 +549,13 @@ export async function transitionOrderStatus(params: {
     }
 
     if (params.nextStatus === "PENDING") {
+      if (!isSellerProActive(seller)) {
+        throw new AppError(
+          "FORBIDDEN",
+          "Reopening / undoing order status is a Studio Pro feature.",
+          403
+        );
+      }
       if (order.status === "PENDING") {
         return {
           order,
@@ -917,6 +925,7 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
     shopLocation?: string;
     shopMapUrl?: string;
     contactPhone?: string;
+    template?: SellerProfile["template"];
   };
 } | null> {
   if (
@@ -997,6 +1006,7 @@ export async function getPublicOrderReceiptByToken(orderToken: string): Promise<
       ...(seller.contactPhone && seller.showPhonePublicly !== false
         ? { contactPhone: seller.contactPhone }
         : {}),
+      ...(seller.template ? { template: seller.template } : {}),
     },
   };
 }

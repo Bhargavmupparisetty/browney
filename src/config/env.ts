@@ -5,7 +5,7 @@
  */
 
 export const env = {
-  appUrl: (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").replace(/\/$/, ""),
+  appUrl: (process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000").trim().replace(/\/$/, ""),
   nodeEnv: process.env.NODE_ENV || "development",
 
   firebaseClient: {
@@ -36,9 +36,9 @@ export const env = {
   },
 
   telegram: {
-    botToken: process.env.TELEGRAM_BOT_TOKEN || "",
-    botUsername: process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "GloombookBot",
-    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET || "",
+    botToken: (process.env.TELEGRAM_BOT_TOKEN || "").trim(),
+    botUsername: (process.env.NEXT_PUBLIC_TELEGRAM_BOT_USERNAME || "GloombookBot").trim(),
+    webhookSecret: (process.env.TELEGRAM_WEBHOOK_SECRET || "").trim(),
   },
 
   resend: {
@@ -67,6 +67,12 @@ export const env = {
       .split(",")
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean),
+  },
+
+  platformBilling: {
+    razorpayQrUrl: process.env.NEXT_PUBLIC_PLATFORM_RAZORPAY_QR_URL || "",
+    upiId: process.env.NEXT_PUBLIC_PLATFORM_UPI_ID || "",
+    payeeName: process.env.NEXT_PUBLIC_PLATFORM_PAYEE_NAME || "Gloombook Studio",
   },
 };
 

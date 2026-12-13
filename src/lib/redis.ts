@@ -9,19 +9,28 @@ let cachedClient: Redis | null = null;
  * Returns `null` when credentials are not configured yet so the app degrades gracefully.
  */
 export function getRedis(): Redis | null {
-  if (!capabilities.hasUpstash() && !process.env.KV_REST_API_URL) {
+  const hasExplicitUpstash = capabilities.hasUpstash();
+  const hasKvEnv = Boolean(
+    process.env.KV_REST_API_URL?.trim() && process.env.KV_REST_API_TOKEN?.trim()
+  );
+
+  if (!hasExplicitUpstash && !hasKvEnv) {
     return null;
   }
 
   if (!cachedClient) {
-    cachedClient =
-      env.upstash.url && env.upstash.token
-        ? new Redis({
-            url: env.upstash.url,
-            token: env.upstash.token,
-            automaticDeserialization: true,
-          })
-        : Redis.fromEnv();
+    try {
+      cachedClient =
+        hasExplicitUpstash && env.upstash.url && env.upstash.token
+          ? new Redis({
+              url: env.upstash.url,
+              token: env.upstash.token,
+              automaticDeserialization: true,
+            })
+          : Redis.fromEnv();
+    } catch {
+      return null;
+    }
   }
 
   return cachedClient;

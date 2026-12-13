@@ -47,6 +47,71 @@ export function isValidGoogleMapsUrl(raw: string): boolean {
   return false;
 }
 
+/**
+ * Normalizes flexible seller location / map input:
+ * - Already valid Google Maps http(s) URL -> returned trimmed.
+ * - Bare Google Maps domain (`maps.app.goo.gl/...`, `maps.google.com/...`, `g.page/...`, `google.com/maps...`) -> prepends `https://`.
+ * - Non-Google URL or unsafe URI scheme (`https://evil.com`, `javascript:...`) -> left intact so `isValidGoogleMapsUrl` rejects it.
+ * - Plain text location or `lat, lng` coordinates (e.g. `"Indiranagar, Bengaluru"` or `"12.9716, 77.5946"`) ->
+ *   converted automatically into an official Google Maps search link (`https://www.google.com/maps/search/?api=1&query=...`).
+ */
+export function normalizeGoogleMapsInput(raw: string): string {
+  const value = raw.trim();
+  if (!value) return "";
+
+  if (isValidGoogleMapsUrl(value)) {
+    return value;
+  }
+
+  // Bare Google Maps link missing protocol
+  if (
+    /^(?:maps\.app\.goo\.gl|g\.page|goo\.gl\/maps|maps\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+\/maps)\b/i.test(
+      value
+    )
+  ) {
+    const withProtocol = `https://${value}`;
+    if (isValidGoogleMapsUrl(withProtocol)) {
+      return withProtocol;
+    }
+  }
+
+  // Reject explicit URI schemes (http://other-site.com, javascript:, data:, etc.) or bare non-Google domain paths
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) {
+    return value;
+  }
+  if (/^(?:www\.)?[a-z0-9-]+\.[a-z]{2,}(?:\/|\?)/i.test(value)) {
+    return value;
+  }
+
+  // Coordinate pair like "12.9716, 77.5946"
+  const coordMatch = value.match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (coordMatch?.[1] && coordMatch?.[2]) {
+    return `https://www.google.com/maps?q=${coordMatch[1]},${coordMatch[2]}`;
+  }
+
+  // Plain location / address / city text -> auto-generate official Google Maps search URL
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    value.slice(0, 160)
+  )}`;
+}
+
+/**
+ * Checks whether `raw` is plain location text (not a URL) so UI fields can mirror it into `shopLocation` when empty.
+ */
+export function isPlainLocationText(raw: string): boolean {
+  const value = raw.trim();
+  if (!value) return false;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) return false;
+  if (
+    /^(?:maps\.app\.goo\.gl|g\.page|goo\.gl\/maps|maps\.google\.[a-z.]+|(?:www\.)?[a-z0-9-]+\.[a-z]{2,}(?:\/|\?))/i.test(
+      value
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function isValidHttpUrl(raw: string): boolean {
   const value = raw.trim();
   if (!value) return true;

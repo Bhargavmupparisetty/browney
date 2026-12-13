@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { SAFEGUARD_LIMITS } from "@/config/constants";
+import { env } from "@/config/env";
 import { enforceRateLimit } from "@/lib/cache/ratelimit";
 import { AppError, toErrorResponse } from "@/lib/errors";
 import { requireSellerSession } from "@/lib/firebase/session";
@@ -21,6 +22,8 @@ const scopeSchema = z.enum([
   "seller_upi",
   "seller_logo",
   "buyer_screenshot",
+  "seller_subscription_proof",
+  "admin_billing_qr",
 ]);
 
 export async function POST(request: Request) {
@@ -75,6 +78,31 @@ export async function POST(request: Request) {
       );
     }
     const contentType = verifiedMime;
+
+    if (scope === "admin_billing_qr") {
+      const session = await requireSellerSession();
+      const cleanEmail = (session.email || "").trim().toLowerCase();
+      if (!session.emailVerified || !env.admin.emails.includes(cleanEmail)) {
+        throw new AppError("FORBIDDEN", "Admin access required.", 403);
+      }
+      const uploaded = await uploadPublicAssetBuffer({
+        sellerId: "platform",
+        category: "upi",
+        contentType,
+        bytes,
+      });
+      return NextResponse.json({ ok: true, data: uploaded });
+    }
+
+    if (scope === "seller_subscription_proof") {
+      const session = await requireSellerSession();
+      const uploaded = await uploadPrivateScreenshotBuffer({
+        sellerId: session.uid,
+        contentType,
+        bytes,
+      });
+      return NextResponse.json({ ok: true, data: uploaded });
+    }
 
     if (
       scope === "seller_product" ||

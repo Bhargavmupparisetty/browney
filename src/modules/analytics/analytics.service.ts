@@ -1,6 +1,25 @@
 import { getAdminDb } from "@/lib/firebase/admin";
 import { formatIstDateTime, getIstPeriodBounds } from "@/lib/time";
-import type { Order, SellerAnalyticsSummary } from "@/types/domain";
+import type {
+  DailyAnalyticsPoint,
+  Order,
+  SellerAnalyticsSummary,
+} from "@/types/domain";
+
+function toIstDateKey(isoOrDate: string | Date): string {
+  const date = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
+  return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+function formatShortDayLabel(dateKey: string): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  if (!y || !m || !d) return dateKey;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
 
 function isConfirmedRevenueStatus(status: Order["status"]): boolean {
   return status === "CONFIRMED" || status === "SHIPPED";
@@ -33,6 +52,21 @@ export function aggregateOrdersForAnalytics(
     string,
     { productId: string; title: string; unitsSold: number; revenueInr: number }
   >();
+
+  // Build 14-day IST rolling bucket map (oldest -> today)
+  const trendBuckets = new Map<string, DailyAnalyticsPoint>();
+  const istNowMs = now.getTime();
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const key = toIstDateKey(new Date(istNowMs - offset * 86_400_000));
+    if (!trendBuckets.has(key)) {
+      trendBuckets.set(key, {
+        dateKey: key,
+        label: formatShortDayLabel(key),
+        orders: 0,
+        revenueInr: 0,
+      });
+    }
+  }
 
   for (const order of orders) {
     if (isConfirmedRevenueStatus(order.status)) {
@@ -67,6 +101,12 @@ export function aggregateOrdersForAnalytics(
       existing.unitsSold += units;
       existing.revenueInr += order.amountInr;
       productMap.set(order.productId, existing);
+
+      const dayBucket = trendBuckets.get(toIstDateKey(confirmedStamp));
+      if (dayBucket) {
+        dayBucket.orders += 1;
+        dayBucket.revenueInr += order.amountInr;
+      }
     } else if (order.status === "PENDING") {
       pendingPipelineInr += order.amountInr;
       pendingOrdersCount += 1;
@@ -105,6 +145,7 @@ export function aggregateOrdersForAnalytics(
     rejectedOrdersCount,
     averageOrderValueInr,
     topProducts,
+    dailyTrends: Array.from(trendBuckets.values()),
   };
 }
 

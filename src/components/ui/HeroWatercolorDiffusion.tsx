@@ -44,12 +44,21 @@ interface InkDrop {
   wisps: Wisp[];
 }
 
-function createDrop(width: number, height: number, initialAge = 0): InkDrop {
-  // Bias drops organically across the upper hero so they frame the headline & video
+function createDrop(
+  width: number,
+  height: number,
+  initialAge = 0,
+  variant: "hero" | "card" = "hero"
+): InkDrop {
+  // Bias drops organically across the surface
   const zone = Math.random();
   let x: number;
   let y: number;
-  if (zone < 0.35) {
+  if (variant === "card") {
+    // Spread lush watercolor plumes evenly across the entire card (top, middle, bottom, corners)
+    x = width * (0.05 + Math.random() * 0.9);
+    y = height * (0.05 + Math.random() * 0.9);
+  } else if (zone < 0.35) {
     // Left plume zone
     x = width * (0.06 + Math.random() * 0.28);
     y = height * (0.1 + Math.random() * 0.52);
@@ -66,7 +75,10 @@ function createDrop(width: number, height: number, initialAge = 0): InkDrop {
   const colorIdx = Math.floor(Math.random() * PALETTE.length);
   const secondaryIdx = (colorIdx + 1 + Math.floor(Math.random() * 2)) % PALETTE.length;
   const maxAge = 11 + Math.random() * 7; // 11s to 18s graceful bloom
-  const baseScale = Math.min(Math.max(width, 640), 1440) / 1200;
+  const baseScale =
+    variant === "card"
+      ? Math.max(width, height) / 640
+      : Math.min(Math.max(width, 640), 1440) / 1200;
 
   const wispCount = 4 + Math.floor(Math.random() * 3);
   const wisps: Wisp[] = Array.from({ length: wispCount }, (_, i) => ({
@@ -81,12 +93,12 @@ function createDrop(width: number, height: number, initialAge = 0): InkDrop {
   return {
     x,
     y,
-    vx: (Math.random() - 0.5) * 14,
-    vy: 4 + Math.random() * 10, // gentle downward water drift
+    vx: (Math.random() - 0.5) * (variant === "card" ? 8 : 14),
+    vy: (variant === "card" ? 2.5 : 4) + Math.random() * (variant === "card" ? 6 : 10),
     age: initialAge,
     maxAge,
-    startRadius: (18 + Math.random() * 16) * baseScale,
-    maxRadius: (165 + Math.random() * 135) * baseScale,
+    startRadius: (variant === "card" ? 10 + Math.random() * 10 : 18 + Math.random() * 16) * baseScale,
+    maxRadius: (variant === "card" ? 105 + Math.random() * 85 : 165 + Math.random() * 135) * baseScale,
     color: PALETTE[colorIdx]!,
     secondaryColor: PALETTE[secondaryIdx]!,
     maxAlpha: 0.22 + Math.random() * 0.12,
@@ -163,9 +175,15 @@ function drawOrganicBlob(
  * Organic watercolor-in-water diffusion animation for the homepage hero background.
  * Drops of translucent pigment bloom, curl into tendrils, blend via multiply, and dilute naturally.
  */
-export function HeroWatercolorDiffusion() {
+export function HeroWatercolorDiffusion({
+  variant = "hero",
+}: {
+  variant?: "hero" | "card";
+} = {}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const filterId =
+    variant === "card" ? "card-watercolor-diffuse" : "hero-watercolor-diffuse";
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -179,13 +197,13 @@ export function HeroWatercolorDiffusion() {
       "(prefers-reduced-motion: reduce)"
     ).matches;
 
-    let width = container.clientWidth || window.innerWidth;
-    let height = container.clientHeight || 720;
+    let width = container.clientWidth || (variant === "card" ? 400 : window.innerWidth);
+    let height = container.clientHeight || (variant === "card" ? 560 : 720);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
     const resize = () => {
-      width = container.clientWidth || window.innerWidth;
-      height = container.clientHeight || 720;
+      width = container.clientWidth || (variant === "card" ? 400 : window.innerWidth);
+      height = container.clientHeight || (variant === "card" ? 560 : 720);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -195,15 +213,25 @@ export function HeroWatercolorDiffusion() {
 
     resize();
 
-    // Seed initial watercolor drops at staggered diffusion stages so the hero opens in full bloom
-    const drops: InkDrop[] = [
-      createDrop(width, height, 1.5),
-      createDrop(width, height, 3.8),
-      createDrop(width, height, 6.2),
-      createDrop(width, height, 8.4),
-      createDrop(width, height, 10.1),
-      createDrop(width, height, 0.4),
-    ];
+    // Seed initial watercolor drops at staggered diffusion stages across multiple spots
+    const drops: InkDrop[] =
+      variant === "card"
+        ? [
+            createDrop(width, height, 0.3, "card"),
+            createDrop(width, height, 2.4, "card"),
+            createDrop(width, height, 4.8, "card"),
+            createDrop(width, height, 7.2, "card"),
+            createDrop(width, height, 9.6, "card"),
+            createDrop(width, height, 1.2, "card"),
+          ]
+        : [
+            createDrop(width, height, 1.5, "hero"),
+            createDrop(width, height, 3.8, "hero"),
+            createDrop(width, height, 6.2, "hero"),
+            createDrop(width, height, 8.4, "hero"),
+            createDrop(width, height, 10.1, "hero"),
+            createDrop(width, height, 0.4, "hero"),
+          ];
 
     let spawnTimer = 0;
     let lastTime = performance.now();
@@ -217,9 +245,11 @@ export function HeroWatercolorDiffusion() {
 
       if (!prefersReducedMotion) {
         spawnTimer += dt;
-        if (spawnTimer >= 2.1 && drops.length < 10) {
+        const maxDrops = variant === "card" ? 9 : 10;
+        const spawnInterval = variant === "card" ? 1.8 : 2.1;
+        if (spawnTimer >= spawnInterval && drops.length < maxDrops) {
           spawnTimer = 0;
-          drops.push(createDrop(width, height, 0));
+          drops.push(createDrop(width, height, 0, variant));
         }
       }
 
@@ -321,25 +351,33 @@ export function HeroWatercolorDiffusion() {
       window.removeEventListener("resize", resize);
       observer.disconnect();
     };
-  }, []);
+  }, [variant]);
 
   return (
-    <div ref={containerRef} className="hero-ambient" aria-hidden="true">
+    <div
+      ref={containerRef}
+      className={
+        variant === "card"
+          ? "pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
+          : "hero-ambient"
+      }
+      aria-hidden="true"
+    >
       {/* Subtle organic watercolor turbulence displacement filter for feathery ink-in-water edges */}
       <svg className="pointer-events-none absolute h-0 w-0" aria-hidden="true">
         <defs>
-          <filter id="hero-watercolor-diffuse" x="-10%" y="-10%" width="120%" height="120%">
+          <filter id={filterId} x="-10%" y="-10%" width="120%" height="120%">
             <feTurbulence
               type="fractalNoise"
               baseFrequency="0.011 0.014"
               numOctaves="3"
-              seed="7"
+              seed={variant === "card" ? "13" : "7"}
               result="noise"
             />
             <feDisplacementMap
               in="SourceGraphic"
               in2="noise"
-              scale="32"
+              scale={variant === "card" ? "24" : "32"}
               xChannelSelector="R"
               yChannelSelector="G"
             />
@@ -349,7 +387,12 @@ export function HeroWatercolorDiffusion() {
 
       <canvas
         ref={canvasRef}
-        className="hero-watercolor-canvas"
+        className={variant === "card" ? "h-full w-full" : "hero-watercolor-canvas"}
+        style={
+          variant === "card"
+            ? { filter: `url(#${filterId}) blur(4px) saturate(1.18)` }
+            : undefined
+        }
       />
     </div>
   );

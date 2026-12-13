@@ -1,7 +1,12 @@
 import { redirect } from "next/navigation";
+import { isSellerProActive } from "@/config/plans";
 import { DashboardClient } from "@/components/dashboard/DashboardClient";
 import { getOptionalSellerSession } from "@/lib/firebase/session";
-import { countPushSubscriptions } from "@/lib/notifications/push";
+import {
+  countPushSubscriptions,
+  listStudioSubscribers,
+} from "@/lib/notifications/push";
+import { ensureTelegramWebhookSynced } from "@/lib/notifications/telegram";
 import { computeSellerAnalytics } from "@/modules/analytics/analytics.service";
 import { listSellerOrders } from "@/modules/checkout/order.service";
 import { listSellerProducts } from "@/modules/products/product.service";
@@ -19,6 +24,8 @@ import {
 export const dynamic = "force-dynamic";
 
 export default async function SellerDashboardPage() {
+  void ensureTelegramWebhookSynced();
+
   const session = await getOptionalSellerSession();
   if (!session) {
     redirect("/login");
@@ -42,6 +49,11 @@ export default async function SellerDashboardPage() {
       countPushSubscriptions(session.uid).catch(() => 0),
     ]);
 
+  const proActive = isSellerProActive(profile);
+  const subscribers = proActive
+    ? await listStudioSubscribers(session.uid).catch(() => [])
+    : [];
+
   return (
     <DashboardClient
       sellerEmail={session.email}
@@ -58,7 +70,8 @@ export default async function SellerDashboardPage() {
       initialOrders={orders}
       initialAnalytics={analytics}
       initialQna={qna}
-      initialSubscriberCount={subscriberCount}
+      initialSubscriberCount={Math.max(subscriberCount, subscribers.length)}
+      initialSubscribers={subscribers}
     />
   );
 }

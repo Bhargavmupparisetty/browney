@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  faArrowTrendUp,
   faArrowUpRightFromSquare,
+  faBoxOpen,
+  faChartColumn,
   faChevronDown,
   faCircleCheck,
   faCircleNotch,
@@ -11,8 +14,10 @@ import {
   faDownload,
   faFileLines,
   faMagnifyingGlass,
+  faReceipt,
   faRotateLeft,
   faTable,
+  faTrophy,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import {
@@ -132,6 +137,8 @@ export function OrdersAnalyticsTab({
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
   const [visibleOrderCount, setVisibleOrderCount] = useState(25);
+  const [chartMetric, setChartMetric] = useState<"revenue" | "orders">("revenue");
+  const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -242,6 +249,46 @@ export function OrdersAnalyticsTab({
     .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
     .reduce((sum, o) => sum + o.amountInr, 0);
 
+  // Build 14-day trend series (uses server-computed dailyTrends or falls back cleanly from orders)
+  const dailyTrendSeries =
+    analytics.dailyTrends && analytics.dailyTrends.length > 0
+      ? analytics.dailyTrends
+      : Array.from({ length: 14 }, (_, idx) => {
+          const d = new Date(Date.now() - (13 - idx) * 86_400_000);
+          const dateKey = toIstDateKey(d.toISOString());
+          const label = d.toLocaleDateString("en-IN", {
+            day: "numeric",
+            month: "short",
+            timeZone: "Asia/Kolkata",
+          });
+          const dayConfirmed = orders.filter(
+            (o) =>
+              (o.status === "CONFIRMED" || o.status === "SHIPPED") &&
+              toIstDateKey(o.confirmedAt || o.shippedAt || o.createdAt) === dateKey
+          );
+          return {
+            dateKey,
+            label,
+            orders: dayConfirmed.length,
+            revenueInr: dayConfirmed.reduce((s, o) => s + o.amountInr, 0),
+          };
+        });
+
+  const trendTotalRevenue = dailyTrendSeries.reduce((s, d) => s + d.revenueInr, 0);
+  const trendTotalOrders = dailyTrendSeries.reduce((s, d) => s + d.orders, 0);
+  const maxTrendValue = Math.max(
+    ...dailyTrendSeries.map((d) =>
+      chartMetric === "revenue" ? d.revenueInr : d.orders
+    ),
+    1
+  );
+  const activeDayPoint =
+    dailyTrendSeries.find((d) => d.dateKey === hoveredDayKey) || null;
+  const maxTopProductRev = Math.max(
+    ...analytics.topProducts.map((p) => p.revenueInr),
+    1
+  );
+
   return (
     <div className="space-y-6 py-8">
       {/* Unified Ledger Metric Strip — 2x2 Compact on Phone, 4x1 on Desktop */}
@@ -330,9 +377,161 @@ export function OrdersAnalyticsTab({
         </div>
       </div>
 
+      {/* 14-Day Sales & Purchase Trend Graph */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.18)] sm:p-6">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div>
+            <div className="flex items-center gap-2">
+              <FontAwesomeIcon
+                icon={faArrowTrendUp}
+                className="h-3.5 w-3.5 text-emerald-600"
+              />
+              <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
+                14-Day Sales Trend
+              </h2>
+            </div>
+            <p className="mt-0.5 text-xs text-[#64748B]">
+              {activeDayPoint ? (
+                <>
+                  <strong className="font-semibold text-[#0F172A]">
+                    {activeDayPoint.label}
+                  </strong>
+                  {" · "}
+                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                    {formatInr(activeDayPoint.revenueInr)}
+                  </span>
+                  {" · "}
+                  <span className="font-mono-tabular">
+                    {activeDayPoint.orders}{" "}
+                    {activeDayPoint.orders === 1 ? "purchase" : "purchases"}
+                  </span>
+                </>
+              ) : (
+                <>
+                  Last 14 days (IST) ·{" "}
+                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                    {formatInr(trendTotalRevenue)}
+                  </span>{" "}
+                  across{" "}
+                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                    {trendTotalOrders}
+                  </span>{" "}
+                  {trendTotalOrders === 1 ? "order" : "orders"}
+                </>
+              )}
+            </p>
+          </div>
+
+          <div className="inline-flex self-start border-b border-slate-200 sm:self-auto">
+            {(
+              [
+                { id: "revenue" as const, label: "Revenue (₹)" },
+                { id: "orders" as const, label: "Purchases" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setChartMetric(opt.id)}
+                className={`-mb-px px-3 py-1.5 text-xs font-medium transition-colors ${
+                  chartMetric === opt.id
+                    ? "border-b-2 border-[#0F172A] text-[#0F172A]"
+                    : "text-[#64748B] hover:text-[#0F172A]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {trendTotalOrders === 0 ? (
+          <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-10 text-center">
+            <FontAwesomeIcon
+              icon={faChartColumn}
+              className="h-7 w-7 text-slate-300"
+            />
+            <p className="mt-3 text-sm font-semibold text-[#0F172A]">
+              No sales trend yet
+            </p>
+            <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#64748B]">
+              Daily revenue and purchase graphs will appear here as soon as your
+              first UPI order is confirmed.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-6">
+            <div className="relative h-44 w-full sm:h-48">
+              {/* Subtle horizontal reference lines */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 flex flex-col justify-between pb-6"
+              >
+                <div className="border-t border-dashed border-slate-100" />
+                <div className="border-t border-dashed border-slate-100" />
+                <div className="border-t border-slate-200/80" />
+              </div>
+
+              <div className="relative flex h-full items-end gap-1.5 sm:gap-2.5">
+                {dailyTrendSeries.map((point, idx) => {
+                  const val =
+                    chartMetric === "revenue" ? point.revenueInr : point.orders;
+                  const heightPct =
+                    val > 0 ? Math.max(8, Math.round((val / maxTrendValue) * 100)) : 0;
+                  const isHovered = hoveredDayKey === point.dateKey;
+                  const showTick =
+                    idx === 0 ||
+                    idx === dailyTrendSeries.length - 1 ||
+                    idx % 3 === 0;
+
+                  return (
+                    <button
+                      key={point.dateKey}
+                      type="button"
+                      onMouseEnter={() => setHoveredDayKey(point.dateKey)}
+                      onMouseLeave={() => setHoveredDayKey(null)}
+                      onFocus={() => setHoveredDayKey(point.dateKey)}
+                      onBlur={() => setHoveredDayKey(null)}
+                      aria-label={`${point.label}: ${point.orders} purchases, ${formatInr(point.revenueInr)}`}
+                      className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2 focus:outline-none"
+                    >
+                      <div className="flex w-full flex-1 items-end justify-center">
+                        <div
+                          style={{
+                            height: val > 0 ? `${heightPct}%` : "4px",
+                          }}
+                          className={`w-full max-w-[30px] rounded-t-md transition-all duration-200 ${
+                            val === 0
+                              ? "bg-slate-100"
+                              : isHovered
+                                ? "bg-emerald-600 shadow-sm"
+                                : "bg-[#0F172A]/85 group-hover:bg-[#0F172A]"
+                          }`}
+                        />
+                      </div>
+                      <span
+                        className={`font-mono-tabular h-4 truncate text-[10px] transition-colors ${
+                          isHovered
+                            ? "font-semibold text-[#0F172A]"
+                            : showTick
+                              ? "text-[#64748B]"
+                              : "text-transparent sm:text-[#94A3B8]"
+                        }`}
+                      >
+                        {point.label.split(" ")[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Clean Breakdown + Top Products */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 lg:col-span-5">
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] lg:col-span-5">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
               Order Funnel
@@ -343,7 +542,7 @@ export function OrdersAnalyticsTab({
           </div>
 
           {orders.length > 0 && (
-            <div className="mt-3 flex h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
               <div
                 className="bg-emerald-600"
                 style={{
@@ -366,7 +565,7 @@ export function OrdersAnalyticsTab({
           )}
 
           <div className="mt-4 divide-y divide-slate-100 text-xs">
-            <div className="flex items-center justify-between py-2">
+            <div className="flex items-center justify-between py-2.5">
               <span className="flex items-center gap-2 text-[#475569]">
                 <span className="h-2 w-2 rounded-full bg-emerald-600" />
                 Confirmed &amp; Shipped
@@ -376,7 +575,7 @@ export function OrdersAnalyticsTab({
                 {formatInr(analytics.lifetimeRevenueInr)}
               </span>
             </div>
-            <div className="flex items-center justify-between py-2">
+            <div className="flex items-center justify-between py-2.5">
               <span className="flex items-center gap-2 text-[#475569]">
                 <span className="h-2 w-2 rounded-full bg-amber-400" />
                 Pending
@@ -386,7 +585,7 @@ export function OrdersAnalyticsTab({
                 {formatInr(analytics.pendingPipelineInr)}
               </span>
             </div>
-            <div className="flex items-center justify-between py-2">
+            <div className="flex items-center justify-between py-2.5">
               <span className="flex items-center gap-2 text-[#475569]">
                 <span className="h-2 w-2 rounded-full bg-red-400" />
                 Not Received
@@ -398,7 +597,7 @@ export function OrdersAnalyticsTab({
           </div>
         </div>
 
-        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 lg:col-span-7">
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] lg:col-span-7">
           <div className="flex items-baseline justify-between gap-2">
             <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
               Top Products
@@ -409,66 +608,98 @@ export function OrdersAnalyticsTab({
           </div>
 
           {analytics.topProducts.length === 0 ? (
-            <p className="mt-4 text-xs text-[#64748B]">
-              No confirmed orders yet.
-            </p>
+            <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-8 text-center">
+              <FontAwesomeIcon
+                icon={faTrophy}
+                className="h-6 w-6 text-slate-300"
+              />
+              <p className="mt-2.5 text-sm font-semibold text-[#0F172A]">
+                No top products yet
+              </p>
+              <p className="mt-1 max-w-xs text-xs text-[#64748B]">
+                Your best-selling items will rank here once buyers complete
+                confirmed orders.
+              </p>
+            </div>
           ) : (
-            <div className="mt-3 divide-y divide-slate-100 text-sm">
-              {analytics.topProducts.map((tp, idx) => (
-                <div
-                  key={tp.productId}
-                  className="flex items-center justify-between gap-3 py-2.5"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="font-mono-tabular w-5 shrink-0 text-xs text-[#64748B]">
-                      {idx + 1}.
-                    </span>
-                    <span className="truncate font-medium text-[#0F172A]">
-                      {tp.title}
-                    </span>
-                  </span>
-                  <span className="font-mono-tabular shrink-0 text-xs text-[#64748B]">
-                    <strong className="font-semibold text-[#0F172A]">
-                      {formatInr(tp.revenueInr)}
-                    </strong>{" "}
-                    · {tp.unitsSold} sold
-                  </span>
-                </div>
-              ))}
+            <div className="mt-3 space-y-3 text-sm">
+              {analytics.topProducts.map((tp, idx) => {
+                const barPct = Math.max(
+                  6,
+                  Math.round((tp.revenueInr / maxTopProductRev) * 100)
+                );
+                return (
+                  <div key={tp.productId} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className="font-mono-tabular w-5 shrink-0 text-xs font-semibold text-[#64748B]">
+                          0{idx + 1}
+                        </span>
+                        <span className="truncate font-medium text-[#0F172A]">
+                          {tp.title}
+                        </span>
+                      </span>
+                      <span className="font-mono-tabular shrink-0 text-xs text-[#64748B]">
+                        <strong className="font-semibold text-[#0F172A]">
+                          {formatInr(tp.revenueInr)}
+                        </strong>{" "}
+                        · {tp.unitsSold} sold
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-[#0F172A]/80"
+                        style={{ width: `${barPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
       </div>
 
-      {/* Order Filter, Search & CSV Export */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-        <div className="flex w-full gap-1 overflow-x-auto rounded-xl bg-[#F5F5F7] p-1 sm:inline-flex sm:w-auto">
-          {(["ALL", "PENDING", "CONFIRMED", "SHIPPED", "REJECTED"] as const).map(
-            (st) => (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setOrderFilter(st)}
-                className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  orderFilter === st
-                    ? "bg-white text-[#0F172A] shadow-2xs"
-                    : "text-[#475569] hover:text-[#0F172A]"
-                }`}
-              >
-                {st === "PENDING" && analytics.pendingOrdersCount > 0
-                  ? `Pending (${analytics.pendingOrdersCount})`
-                  : st.charAt(0) + st.slice(1).toLowerCase()}
-              </button>
-            )
-          )}
+      {/* Order Filter Dropdowns, Search & Export — Clean Mobile & Web Toolbar */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        {/* Full-width Search Bar on mobile so it never gets squished */}
+        <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10 sm:w-64">
+          <FontAwesomeIcon
+            icon={faMagnifyingGlass}
+            className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
+          />
+          <input
+            type="search"
+            value={orderSearch}
+            onChange={(e) => setOrderSearch(e.target.value)}
+            placeholder="Search UTR, name, phone..."
+            className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
+          />
         </div>
 
-        <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <select
+            aria-label="Filter orders by status"
+            value={orderFilter}
+            onChange={(e) => setOrderFilter(e.target.value as OrderStatusFilter)}
+            className="h-9 min-w-[126px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#111111] focus:border-slate-400 focus:outline-none sm:flex-initial"
+          >
+            <option value="ALL">Status: All</option>
+            <option value="PENDING">
+              {analytics.pendingOrdersCount > 0
+                ? `Pending (${analytics.pendingOrdersCount})`
+                : "Pending"}
+            </option>
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="SHIPPED">Shipped</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+
           <select
             aria-label="Filter orders by month or date range"
             value={orderMonthFilter}
             onChange={(e) => setOrderMonthFilter(e.target.value)}
-            className="h-9 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#111111] focus:border-slate-400 focus:outline-none"
+            className="h-9 min-w-[126px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs font-medium text-[#111111] focus:border-slate-400 focus:outline-none sm:flex-initial"
           >
             <option value="ALL">All Months</option>
             <option value="RANGE">Custom Date Range</option>
@@ -483,14 +714,14 @@ export function OrdersAnalyticsTab({
           </select>
 
           {orderMonthFilter === "RANGE" && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
               <input
                 type="date"
                 aria-label="From date"
                 value={rangeFrom}
                 max={rangeTo || undefined}
                 onChange={(e) => setRangeFrom(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none"
+                className="h-9 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none sm:flex-initial"
               />
               <span className="text-xs text-[#52525B]">to</span>
               <input
@@ -499,24 +730,10 @@ export function OrdersAnalyticsTab({
                 value={rangeTo}
                 min={rangeFrom || undefined}
                 onChange={(e) => setRangeTo(e.target.value)}
-                className="h-9 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none"
+                className="h-9 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 text-xs text-[#111111] focus:border-slate-400 focus:outline-none sm:flex-initial"
               />
             </div>
           )}
-
-          <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5 sm:max-w-xs">
-            <FontAwesomeIcon
-              icon={faMagnifyingGlass}
-              className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
-            />
-            <input
-              type="search"
-              value={orderSearch}
-              onChange={(e) => setOrderSearch(e.target.value)}
-              placeholder="Search UTR, name, phone..."
-              className="min-w-0 flex-1 bg-transparent text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none"
-            />
-          </div>
 
           <div ref={exportMenuRef} className="relative shrink-0">
             <button
@@ -643,8 +860,19 @@ export function OrdersAnalyticsTab({
       )}
 
       {filteredOrders.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200/80 bg-[#FAFAFC] p-10 text-center text-sm text-[#475569]">
-          No orders matching this filter yet.
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-12 text-center">
+          <FontAwesomeIcon
+            icon={orderFilter === "ALL" ? faReceipt : faBoxOpen}
+            className="h-7 w-7 text-slate-300"
+          />
+          <p className="mt-3 text-sm font-semibold text-[#0F172A]">
+            {orderFilter === "ALL"
+              ? "No orders yet"
+              : `No ${orderFilter.toLowerCase()} orders`}
+          </p>
+          <p className="mt-1 max-w-xs text-xs text-[#64748B]">
+            Share your storefront link so buyers can check out directly via UPI.
+          </p>
         </div>
       ) : (
         <div className="space-y-4">

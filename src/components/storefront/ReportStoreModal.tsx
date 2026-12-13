@@ -77,7 +77,7 @@ export function ReportStoreModal({
             type="button"
             onClick={onClose}
             aria-label="Close report dialog"
-            className="rounded-xl bg-[#F5F5F7] p-2 text-[#475569] transition-colors hover:bg-[#E8E8ED] hover:text-[#0F172A]"
+            className="shrink-0 p-1 text-[#64748B] transition-colors hover:text-[#0F172A]"
           >
             <X className="h-4 w-4" />
           </button>

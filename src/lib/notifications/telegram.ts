@@ -15,6 +15,116 @@ export interface TelegramCallResult {
 }
 
 const TELEGRAM_TIMEOUT_MS = 6500;
+let lastWebhookCheckAt = 0;
+let lastSyncedWebhookUrl = "";
+let commandsMenuSynced = false;
+
+/**
+ * Automatically ensures Telegram's `setWebhook` matches the active public HTTPS endpoint:
+ * - In local development (`NODE_ENV !== "production"`), inspects active local `ngrok` (`127.0.0.1:4040/api/tunnels`)
+ *   so restarting ngrok onto a new `*.ngrok-free.dev` subdomain heals the Telegram webhook automatically.
+ * - In production, uses `env.appUrl` when it starts with `https://`.
+ * Throttled in-memory to at most once every 60s so it adds zero overhead.
+ */
+export async function ensureTelegramWebhookSynced(): Promise<void> {
+  if (!capabilities.hasTelegram() || !env.telegram.webhookSecret) return;
+  const now = Date.now();
+  if (now - lastWebhookCheckAt < 60_000) return;
+  lastWebhookCheckAt = now;
+
+  try {
+    if (!commandsMenuSynced) {
+      commandsMenuSynced = true;
+      void fetch(
+        `https://api.telegram.org/bot${env.telegram.botToken}/setMyCommands`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            commands: [
+              { command: "start", description: "Open Studio Console" },
+              { command: "exit", description: "Close Studio Console" },
+            ],
+          }),
+          signal: AbortSignal.timeout(3500),
+        }
+      ).catch(() => undefined);
+    }
+
+    let baseHttpsUrl = "";
+
+    if (env.nodeEnv !== "production") {
+      try {
+        const tunnelRes = await fetch("http://127.0.0.1:4040/api/tunnels", {
+          signal: AbortSignal.timeout(800),
+          cache: "no-store",
+        });
+        if (tunnelRes.ok) {
+          const tunnelJson = (await tunnelRes.json()) as {
+            tunnels?: Array<{ public_url?: string; proto?: string }>;
+          };
+          const httpsTunnel = tunnelJson.tunnels?.find(
+            (t) => typeof t.public_url === "string" && t.public_url.startsWith("https://")
+          );
+          if (httpsTunnel?.public_url) {
+            baseHttpsUrl = httpsTunnel.public_url.replace(/\/$/, "");
+          }
+        }
+      } catch {
+        // No local ngrok API running
+      }
+    }
+
+    if (!baseHttpsUrl && env.appUrl.startsWith("https://")) {
+      baseHttpsUrl = env.appUrl;
+    }
+
+    if (!baseHttpsUrl) return;
+    const targetWebhookUrl = `${baseHttpsUrl}/api/telegram/webhook`;
+    if (targetWebhookUrl === lastSyncedWebhookUrl) return;
+
+    const infoRes = await fetch(
+      `https://api.telegram.org/bot${env.telegram.botToken}/getWebhookInfo`,
+      { signal: AbortSignal.timeout(3500), cache: "no-store" }
+    );
+    const infoJson = (await infoRes.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { url?: string; last_error_message?: string };
+    } | null;
+
+    if (
+      infoJson?.ok &&
+      infoJson.result?.url === targetWebhookUrl &&
+      !infoJson.result?.last_error_message
+    ) {
+      lastSyncedWebhookUrl = targetWebhookUrl;
+      return;
+    }
+
+    const setRes = await fetch(
+      `https://api.telegram.org/bot${env.telegram.botToken}/setWebhook`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: targetWebhookUrl,
+          secret_token: env.telegram.webhookSecret,
+          allowed_updates: ["message", "callback_query"],
+        }),
+        signal: AbortSignal.timeout(4500),
+      }
+    );
+    const setJson = (await setRes.json().catch(() => null)) as { ok?: boolean } | null;
+    if (setJson?.ok) {
+      lastSyncedWebhookUrl = targetWebhookUrl;
+      logger.info("TELEGRAM", "Auto-synced Telegram webhook URL", {
+        url: targetWebhookUrl,
+      });
+    }
+  } catch {
+    // Non-fatal background sync
+  }
+}
 
 /**
  * Constant-time verification of `X-Telegram-Bot-Api-Secret-Token` on webhook requests.
@@ -62,6 +172,13 @@ async function callTelegramApi(
     };
 
     if (!res.ok || !json.ok) {
+      // Pressing an already-active inline tab button returns "message is not modified" — treat as benign success
+      if (
+        json.description &&
+        json.description.toLowerCase().includes("message is not modified")
+      ) {
+        return { ok: true };
+      }
       logger.warn("TELEGRAM", `Telegram API ${method} returned non-OK`, {
         status: res.status,
         description: json.description,

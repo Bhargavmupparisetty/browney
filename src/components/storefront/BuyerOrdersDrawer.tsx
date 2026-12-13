@@ -12,6 +12,10 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  getStorefrontTemplate,
+  type StorefrontTemplate,
+} from "@/config/storefront-templates";
+import {
   getAllRecentOrdersOnDevice,
   type DeviceRecentOrder,
 } from "@/lib/cache/device-cache";
@@ -24,7 +28,17 @@ interface LiveOrderMeta {
   trackingUrl?: string | null;
 }
 
-export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
+export function BuyerOrdersDrawer({
+  onClose,
+  template,
+}: {
+  onClose: () => void;
+  template?: StorefrontTemplate | null;
+}) {
+  const theme = getStorefrontTemplate(template);
+  const themeStyles = theme.styles;
+  const isPerformance = theme.id === "PERFORMANCE_PRO";
+  const isStreet = theme.id === "STREET_DROP";
   const [orders, setOrders] = useState<DeviceRecentOrder[]>([]);
   const [liveByToken, setLiveByToken] = useState<Record<string, LiveOrderMeta>>({});
   const [refreshing, setRefreshing] = useState(false);
@@ -75,36 +89,42 @@ export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-slate-900/40 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex justify-end bg-slate-900/45 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl"
+        className={`flex h-full w-full max-w-md flex-col shadow-2xl ${themeStyles.page} ${
+          isStreet ? "border-l-2 border-[#111111]" : ""
+        }`}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Your Orders"
       >
-        <div className="flex items-center justify-between border-b border-[#E4E4E7] px-5 py-4">
+        <div
+          className={`flex items-center justify-between px-5 py-4 ${themeStyles.topBar}`}
+        >
           <div>
-            <h2 className="text-base font-semibold text-[#111111]">
+            <h2 className={`text-base font-bold ${themeStyles.title} ${themeStyles.topBarText}`}>
               Your Orders
             </h2>
-            <p className="text-xs text-[#52525B]">
+            <p className={`text-xs ${isPerformance ? "text-slate-300" : themeStyles.muted}`}>
               Live order history saved on this device
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2.5">
             {orders.length > 0 && (
               <button
                 type="button"
                 onClick={() => void refreshStatuses(orders)}
                 disabled={refreshing}
                 aria-label="Refresh order statuses"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E4E4E7] text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111111] disabled:opacity-50"
+                className={`p-1 transition-opacity hover:opacity-75 disabled:opacity-40 ${
+                  isPerformance ? "text-white/80 hover:text-white" : themeStyles.muted
+                }`}
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+                  className={`h-4 w-4 ${refreshing ? "animate-spin" : ""}`}
                 />
               </button>
             )}
@@ -112,7 +132,9 @@ export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={onClose}
               aria-label="Close orders drawer"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E4E4E7] text-[#52525B] hover:bg-[#F4F4F5] hover:text-[#111111]"
+              className={`p-1 transition-opacity hover:opacity-75 ${
+                isPerformance ? "text-white/80 hover:text-white" : themeStyles.topBarText
+              }`}
             >
               <X className="h-4 w-4" />
             </button>
@@ -121,10 +143,10 @@ export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
 
         <div className="flex-1 overflow-y-auto p-4">
           {orders.length === 0 ? (
-            <div className="rounded-2xl border border-[#E4E4E7] bg-[#FAFAFA] px-5 py-12 text-center">
-              <Package className="mx-auto mb-2.5 h-6 w-6 text-[#52525B]" />
-              <p className="text-sm font-medium text-[#111111]">No orders yet</p>
-              <p className="mt-1 text-xs text-[#52525B]">
+            <div className={`px-5 py-12 text-center ${themeStyles.surface}`}>
+              <Package className={`mx-auto mb-2.5 h-6 w-6 ${themeStyles.muted}`} />
+              <p className={`text-sm font-semibold ${themeStyles.ink}`}>No orders yet</p>
+              <p className={`mt-1 text-xs ${themeStyles.muted}`}>
                 Orders you place on this device will appear here with live
                 verification &amp; shipping status.
               </p>
@@ -139,18 +161,18 @@ export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
                     key={ord.orderToken}
                     href={`/order/${ord.orderToken}`}
                     onClick={onClose}
-                    className="block rounded-2xl border border-[#E4E4E7] bg-white p-4 transition hover:border-[#111111]"
+                    className={`block p-4 transition ${themeStyles.surface} hover:-translate-y-0.5`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-[#111111]">
+                        <p className={`truncate text-sm font-semibold ${themeStyles.ink}`}>
                           {ord.productTitle}
                         </p>
-                        <p className="text-xs text-[#52525B]">
+                        <p className={`text-xs ${themeStyles.muted}`}>
                           {ord.businessName} · #{ord.orderId.slice(0, 8).toUpperCase()}
                         </p>
                       </div>
-                      <span className="font-mono-tabular shrink-0 text-sm font-bold text-[#111111]">
+                      <span className={`font-mono-tabular shrink-0 text-sm font-bold ${themeStyles.ink}`}>
                         {formatInr(ord.amountInr)}
                       </span>
                     </div>
@@ -177,16 +199,16 @@ export function BuyerOrdersDrawer({ onClose }: { onClose: () => void }) {
                         {status}
                       </span>
 
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#52525B]">
+                      <span className={`inline-flex items-center gap-1 text-[11px] font-medium ${themeStyles.muted}`}>
                         {formatIstDateTime(ord.createdAt).split(",")[0]}
                         <ArrowUpRight className="h-3 w-3" />
                       </span>
                     </div>
 
                     {live?.trackingNumber && (
-                      <p className="mt-2 text-[11px] text-[#52525B]">
+                      <p className={`mt-2 text-[11px] ${themeStyles.muted}`}>
                         Tracking:{" "}
-                        <span className="font-mono-tabular font-medium text-[#111111]">
+                        <span className={`font-mono-tabular font-medium ${themeStyles.ink}`}>
                           {live.trackingNumber}
                         </span>
                       </p>

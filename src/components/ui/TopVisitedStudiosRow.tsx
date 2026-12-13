@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronLeft, faChevronRight, faStar } from "@fortawesome/free-solid-svg-icons";
@@ -14,6 +14,11 @@ const fallbackPhotos = [
 
 function StudioCard({ studio, index }: { studio: TopVisitedStudioItem; index: number }) {
   const [logoFailed, setLogoFailed] = useState(false);
+
+  useEffect(() => {
+    setLogoFailed(false);
+  }, [studio.logoUrl]);
+
   const imageSrc = studio.logoUrl && !logoFailed
     ? studio.logoUrl
     : fallbackPhotos[index % fallbackPhotos.length];
@@ -70,7 +75,7 @@ export function TopVisitedStudiosRow({
   if (!studios.length) return null;
 
   return (
-    <section aria-labelledby="top-studios-shelf-heading" className="mt-24 border-t border-slate-200/80 pt-16">
+    <section aria-labelledby="top-studios-shelf-heading" className="mt-10 border-t border-slate-200/80 pt-10 sm:mt-12 sm:pt-12">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-semibold tracking-wider text-emerald-700 uppercase">
