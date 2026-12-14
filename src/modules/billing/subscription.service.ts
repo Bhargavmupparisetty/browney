@@ -423,7 +423,7 @@ export async function reviewSubscriptionPayment(params: {
         `Store: <b>${escapeTelegramHtml(txResult.payment.businessName)}</b>\n` +
         `Plan: <b>Studio Pro (${escapeTelegramHtml(cycleMeta.label)}) · ${escapeTelegramHtml(formatInr(txResult.payment.amountInr))}</b>\n` +
         `Active until: <b>${escapeTelegramHtml(formattedExpiry)} IST</b>\n\n` +
-        `All 9 storefront themes, unlimited products, up to 5 photos/videos per product, and daily Telegram sales trend graphs are unlocked.`;
+        `All 9 storefront themes, up to 300 products, up to 5 photos/videos per product, and daily Telegram sales trend graphs are unlocked.`;
       await Promise.all(
         chats.map((c) =>
           sendTelegramMessage({

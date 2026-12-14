@@ -30,7 +30,7 @@ export default async function HomePage() {
 
       {/* Full-width navigation rail */}
       <nav className="relative z-20 border-b border-slate-200/80 bg-white/70 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-[1360px] items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-5 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5 lg:px-8">
           <Link
             href="/"
             className="group inline-flex min-w-0 items-center gap-2 text-[#0F172A]"
@@ -56,7 +56,7 @@ export default async function HomePage() {
         </div>
       </nav>
 
-      <div className="relative z-10 mx-auto max-w-[1360px] px-4 pt-6 sm:px-6 sm:pt-12 lg:px-8">
+      <div className="relative z-10 mx-auto max-w-[1440px] px-4 pt-6 sm:px-6 sm:pt-12 lg:px-8">
 
         {/* Hero Section */}
         <header className="pb-3 text-center sm:pb-6">
@@ -92,7 +92,7 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <div className="mx-auto max-w-[1360px] px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
+      <div className="mx-auto max-w-[1440px] px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
         {/* Feature cards: compact headline-only promises. */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <article className="group relative flex min-h-[168px] flex-col justify-between overflow-hidden rounded-[20px] bg-[#062B2A] p-4 shadow-[0_16px_36px_-24px_rgba(15,23,42,0.38)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_20px_42px_-22px_rgba(15,23,42,0.45)] sm:p-5">
@@ -252,7 +252,7 @@ export default async function HomePage() {
                   </p>
                   <ul className="mt-3.5 space-y-2.5 text-[13px] leading-snug text-[#1E293B]">
                     {[
-                      "Unlimited products in your studio catalog",
+                      "Up to 300 products in your studio catalog",
                       "Up to 5 media files per product — mix photos & videos (25 MB/video)",
                       "All 9 distinct architectural themes (Street Drop, Atelier, Zine & more)",
                       "Daily Telegram sales trend graphs & Live Buyer-at-QR alerts",
@@ -308,7 +308,7 @@ export default async function HomePage() {
 
       {/* Previous compact footer rail, with the requested social contact icons. */}
       <footer className="relative z-10 mt-8 border-t border-white/10 bg-[#050505] text-white sm:mt-10">
-        <div className="mx-auto flex max-w-[1360px] flex-wrap items-center justify-between gap-5 px-4 py-7 text-xs text-white/65 sm:px-6 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-5 px-4 py-7 text-xs text-white/65 sm:px-6 lg:px-8">
           <div className="flex flex-wrap items-center gap-4">
             <span>Gloombook · Direct UPI Commerce</span>
             <span className="hidden h-4 w-px bg-white/20 sm:block" aria-hidden="true" />

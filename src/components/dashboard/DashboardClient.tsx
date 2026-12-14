@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
+  faAddressBook,
   faArrowLeft,
   faArrowUpRightFromSquare,
   faBell,
@@ -64,6 +65,7 @@ import {
   STOREFRONT_TEMPLATE_OPTIONS,
   type StorefrontTemplate,
 } from "@/config/storefront-templates";
+import { buildCustomerCrmAndTrends } from "@/lib/crm/customer-crm";
 import { signOutFirebaseClient } from "@/lib/firebase/client";
 import { formatByteSize, uploadImageToR2, uploadVideoToR2 } from "@/lib/storage/image-webp";
 import { detectUpiQrFromFile } from "@/lib/storage/qr-validate";
@@ -80,6 +82,11 @@ import { formatIstDateTime } from "@/lib/time";
 const OrdersAnalyticsTab = dynamic(() =>
   import("@/components/dashboard/tabs/OrdersAnalyticsTab").then(
     (m) => m.OrdersAnalyticsTab
+  )
+);
+const CustomersCrmTable = dynamic(() =>
+  import("@/components/dashboard/tabs/CustomersCrmTable").then(
+    (m) => m.CustomersCrmTable
   )
 );
 const ProductsCatalogTab = dynamic(() =>
@@ -169,7 +176,7 @@ export function DashboardClient({
 }: DashboardClientProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
-    "orders" | "products" | "qna" | "subscribers" | "profile" | "settings"
+    "orders" | "customers" | "products" | "qna" | "subscribers" | "profile" | "settings"
   >(initialProfile ? "orders" : "settings");
   const [onboardingMode, setOnboardingMode] = useState(!initialProfile);
   const [onboardingStep, setOnboardingStep] = useState<1 | 2 | 3 | 4 | 5>(1);
@@ -1058,7 +1065,12 @@ export function DashboardClient({
   const lastFocusSyncRef = useRef(0);
   useEffect(() => {
     if (onboardingMode || !profile) return;
-    if (activeTab !== "orders" && activeTab !== "products" && activeTab !== "qna") {
+    if (
+      activeTab !== "orders" &&
+      activeTab !== "customers" &&
+      activeTab !== "products" &&
+      activeTab !== "qna"
+    ) {
       return;
     }
 
@@ -1074,7 +1086,7 @@ export function DashboardClient({
       lastFocusSyncRef.current = now;
 
       try {
-        if (activeTab === "orders") {
+        if (activeTab === "orders" || activeTab === "customers") {
           const res = await fetch("/api/seller/orders", { cache: "no-store" });
           const json = await res.json();
           if (res.ok && json?.ok && json.data) {
@@ -1947,28 +1959,37 @@ export function DashboardClient({
     <div className="relative isolate min-h-screen overflow-x-clip bg-white text-[#0F172A]">
       <TopAmbientAurora />
 
-      <div className="relative mx-auto max-w-[1380px] px-4 py-5 sm:px-6 sm:py-8 lg:px-8">
-        {/* Clean Modern Header — Reactive two-row on mobile (title top, actions right below) */}
-        <header className="flex flex-col gap-2.5 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:pb-6">
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-              Gloombook Seller Studio
-            </p>
-            <h1 className="font-display-brief mt-0.5 truncate text-[clamp(1.25rem,5.2vw,2.25rem)] font-bold leading-tight text-[#0F172A] sm:mt-1">
-              {profile?.businessName || "Set Up Your Store"}
-            </h1>
+      {/* Full-width slim navigation rail (matching Homepage header) */}
+      <header className="relative z-30 border-b border-slate-200/80 bg-white/75 backdrop-blur-xl">
+        <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-3.5 lg:px-8">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Link
+              href="/"
+              aria-label="Gloombook Home"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#0F172A] transition-colors hover:bg-slate-100"
+            >
+              <FontAwesomeIcon icon={faBriefcase} className="h-4 w-4" />
+            </Link>
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h1 className="font-display-brief truncate text-[clamp(1rem,3.6vw,1.25rem)] font-bold leading-none text-[#0F172A]">
+                {profile?.businessName || "Set Up Your Store"}
+              </h1>
+              <span className="hidden text-xs font-medium text-[#64748B] md:inline">
+                Seller Studio
+              </span>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center justify-end gap-2 self-end sm:self-auto">
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
               onClick={() => openProUpgradeModal()}
-              className={`inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-xs font-medium transition-all active:scale-[0.99] ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all active:scale-[0.99] sm:h-9 sm:px-3.5 ${
                 isPro
                   ? planStatus.isExpiringSoon
                     ? "border border-amber-300/90 bg-amber-50/80 text-amber-950 hover:bg-amber-100/80"
                     : "border border-slate-200/90 bg-white text-[#0F172A] shadow-2xs hover:border-slate-300 hover:bg-slate-50"
-                  : "bg-[#0F172A] pr-3.5 pl-2.5 text-white shadow-xs hover:bg-[#1E293B]"
+                  : "bg-[#0F172A] pr-3 pl-2 text-white shadow-xs hover:bg-[#1E293B] sm:pr-3.5 sm:pl-2.5"
               }`}
             >
               {isPro ? (
@@ -1997,7 +2018,7 @@ export function DashboardClient({
               <Link
                 href={`/gloombook/${profile.slug}`}
                 target="_blank"
-                className="group hidden h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 sm:inline-flex"
+                className="group hidden h-9 items-center gap-2 rounded-xl border border-slate-200/90 bg-white px-3.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 md:inline-flex"
               >
                 <span>/gloombook/{profile.slug}</span>
                 <FontAwesomeIcon
@@ -2014,7 +2035,7 @@ export function DashboardClient({
                 aria-expanded={profileMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => setProfileMenuOpen((prev) => !prev)}
-                className="inline-flex h-9 items-center gap-2 rounded-full border border-slate-200/90 bg-white pr-3 pl-1.5 text-xs font-medium text-[#0F172A] shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50"
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-slate-200/90 bg-white pr-2.5 pl-1 text-xs font-medium text-[#0F172A] shadow-2xs transition-all hover:border-slate-300 hover:bg-slate-50 sm:h-9 sm:gap-2 sm:pr-3 sm:pl-1.5"
               >
                 {sellerPicture ? (
                   // eslint-disable-next-line @next/next/no-img-element
@@ -2031,7 +2052,7 @@ export function DashboardClient({
                       .toUpperCase()}
                   </span>
                 )}
-                <span className="max-w-[96px] truncate">
+                <span className="hidden max-w-[96px] truncate sm:inline">
                   {(userProfile.displayName || sellerName)?.split(" ")[0] ||
                     "Account"}
                 </span>
@@ -2155,11 +2176,14 @@ export function DashboardClient({
               )}
             </div>
           </div>
-        </header>
+        </div>
+      </header>
+
+      <div className="relative mx-auto max-w-[1440px] px-4 pt-4 pb-8 sm:px-6 sm:pt-5 lg:px-8">
 
         {/* Workspace Navigation: Daily Studio Tabs vs Single Back Button on Account/Settings */}
         {!onboardingMode && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 sm:mt-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             {activeTab === "profile" || activeTab === "settings" ? (
               <button
                 type="button"
@@ -2179,72 +2203,100 @@ export function DashboardClient({
             ) : (
               <nav
                 aria-label="Studio sections"
-                className="flex w-full items-center gap-2 border-b border-slate-200/80 sm:gap-7"
+                className="flex w-full items-center gap-4 overflow-x-auto border-b border-slate-200/80 [scrollbar-width:none] sm:gap-7 [&::-webkit-scrollbar]:hidden"
               >
-                {[
-                  {
-                    id: "orders" as const,
-                    icon: faChartLine,
-                    label: "Orders & Analytics",
-                    mobileLabel: "Orders",
-                    badge: analytics.pendingOrdersCount,
-                  },
-                  {
-                    id: "products" as const,
-                    icon: faBoxesStacked,
-                    label: "Products",
-                    mobileLabel: "Products",
-                    badge: products.length,
-                  },
-                  {
-                    id: "qna" as const,
-                    icon: faComments,
-                    label: "Questions",
-                    mobileLabel: "Q&A",
-                    badge: qnaList.filter((q) => !q.answeredAt).length,
-                  },
-                  {
-                    id: "subscribers" as const,
-                    icon: faUsers,
-                    label: "Subscribers",
-                    mobileLabel: "Subscribers",
-                    badge: Math.max(initialSubscriberCount, initialSubscribers.length),
-                  },
-                ].map((tab) => {
-                  const isActive = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`-mb-px inline-flex flex-1 items-center justify-center gap-2 border-b-2 px-2 pb-3 pt-1 text-xs font-medium transition-colors sm:flex-initial sm:justify-start sm:px-0.5 sm:text-[13px] ${
-                        isActive
-                          ? "border-[#0F172A] font-semibold text-[#0F172A]"
-                          : "border-transparent text-[#64748B] hover:border-slate-300 hover:text-[#0F172A]"
-                      }`}
-                    >
-                      <FontAwesomeIcon
-                        icon={tab.icon}
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          isActive ? "text-[#0F172A]" : "text-[#94A3B8]"
+                {(() => {
+                  const crmNavSummary = buildCustomerCrmAndTrends(orders);
+                  return [
+                    {
+                      id: "orders" as const,
+                      icon: faChartLine,
+                      label: "Orders & Analytics",
+                      mobileLabel: "Orders",
+                      badge: analytics.pendingOrdersCount,
+                      borderActive: "border-[#1A73E8]",
+                      iconColor: "text-[#1A73E8]",
+                      badgeActive: "bg-[#1A73E8] text-white",
+                      badgeIdle: "bg-[#E8F0FE] text-[#174EA6]",
+                    },
+                    {
+                      id: "customers" as const,
+                      icon: faAddressBook,
+                      label: "Customers",
+                      mobileLabel: "Customers",
+                      badge: crmNavSummary.totalCustomersCount,
+                      borderActive: "border-[#007B83]",
+                      iconColor: "text-[#007B83]",
+                      badgeActive: "bg-[#007B83] text-white",
+                      badgeIdle: "bg-[#E4F7FB] text-[#005766]",
+                    },
+                    {
+                      id: "products" as const,
+                      icon: faBoxesStacked,
+                      label: "Products",
+                      mobileLabel: "Products",
+                      badge: products.length,
+                      borderActive: "border-[#1E8E3E]",
+                      iconColor: "text-[#1E8E3E]",
+                      badgeActive: "bg-[#1E8E3E] text-white",
+                      badgeIdle: "bg-[#E6F4EA] text-[#0D652D]",
+                    },
+                    {
+                      id: "qna" as const,
+                      icon: faComments,
+                      label: "Questions",
+                      mobileLabel: "Q&A",
+                      badge: qnaList.filter((q) => !q.answeredAt).length,
+                      borderActive: "border-[#F9AB00]",
+                      iconColor: "text-[#B06000]",
+                      badgeActive: "bg-[#F9AB00] text-[#0F172A]",
+                      badgeIdle: "bg-[#FEF7E0] text-[#8F4D00]",
+                    },
+                    {
+                      id: "subscribers" as const,
+                      icon: faUsers,
+                      label: "Subscribers",
+                      mobileLabel: "Subscribers",
+                      badge: Math.max(initialSubscriberCount, initialSubscribers.length),
+                      borderActive: "border-[#9334E6]",
+                      iconColor: "text-[#9334E6]",
+                      badgeActive: "bg-[#9334E6] text-white",
+                      badgeIdle: "bg-[#F3E8FD] text-[#681DA8]",
+                    },
+                  ].map((tab) => {
+                    const isActive = activeTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setActiveTab(tab.id)}
+                        className={`-mb-px inline-flex shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-1 pb-3 pt-1 text-xs font-medium transition-colors sm:px-0.5 sm:text-[13px] ${
+                          isActive
+                            ? `${tab.borderActive} font-semibold text-[#0F172A]`
+                            : "border-transparent text-[#64748B] hover:border-slate-300 hover:text-[#0F172A]"
                         }`}
-                      />
-                      <span className="sm:hidden">{tab.mobileLabel}</span>
-                      <span className="hidden sm:inline">{tab.label}</span>
-                      {tab.badge > 0 && (
-                        <span
-                          className={`font-mono-tabular inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                            isActive
-                              ? "bg-[#0F172A] text-white"
-                              : "bg-slate-100 text-[#475569]"
+                      >
+                        <FontAwesomeIcon
+                          icon={tab.icon}
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            isActive ? tab.iconColor : `${tab.iconColor} opacity-65`
                           }`}
-                        >
-                          {tab.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+                        />
+                        <span className="sm:hidden">{tab.mobileLabel}</span>
+                        <span className="hidden sm:inline">{tab.label}</span>
+                        {tab.badge > 0 && (
+                          <span
+                            className={`font-mono-tabular inline-flex min-w-[20px] items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                              isActive ? tab.badgeActive : tab.badgeIdle
+                            }`}
+                          >
+                            {tab.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  });
+                })()}
               </nav>
             )}
           </div>
@@ -2453,9 +2505,29 @@ export function DashboardClient({
             setTrackingNumberDraft={setTrackingNumberDraft}
             trackingUrlDraft={trackingUrlDraft}
             setTrackingUrlDraft={setTrackingUrlDraft}
+            onOpenCustomersTab={() => setActiveTab("customers")}
             handleVerifyOrder={handleVerifyOrder}
           />
         )}
+
+        {!onboardingMode && activeTab === "customers" && (() => {
+          const crmData = buildCustomerCrmAndTrends(orders);
+          return (
+            <div className="py-8">
+              <CustomersCrmTable
+                orders={orders}
+                crmCustomers={crmData.customers}
+                repeatCustomersCount={crmData.repeatCustomersCount}
+                sellerMeta={{
+                  businessName: profile?.businessName || businessName || "Gloombook Studio",
+                  slug: profile?.slug || slug || "store",
+                  contactEmail: profile?.contactEmail || contactEmail,
+                  contactPhone: profile?.contactPhone || contactPhone,
+                }}
+              />
+            </div>
+          );
+        })()}
 
         {!onboardingMode && activeTab === "products" && (
           <ProductsCatalogTab
@@ -2523,6 +2595,12 @@ export function DashboardClient({
             isPro={isPro}
             subscribers={initialSubscribers}
             subscriberCount={initialSubscriberCount}
+            sellerMeta={{
+              businessName: profile?.businessName || businessName || "Gloombook Studio",
+              slug: profile?.slug || slug || "store",
+              contactEmail: profile?.contactEmail || contactEmail,
+              contactPhone: profile?.contactPhone || contactPhone,
+            }}
             onRequestProUpgrade={openProUpgradeModal}
           />
         )}
@@ -2663,16 +2741,30 @@ export function DashboardClient({
               </div>
               )}
 
-              {/* Distinct Inner Form Section Selector: Studio & Branding vs Payments & UPI */}
+              {/* Interactive Sliding Toggle Switch: Studio & Branding vs Payments & UPI */}
               {!onboardingMode && (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div
+                  role="tablist"
+                  aria-label="Settings section"
+                  className="relative grid w-full grid-cols-2 rounded-full border border-slate-200/90 bg-slate-100/90 p-1 shadow-inner"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-[#1A73E8] shadow-[0_2px_10px_-2px_rgba(26,115,232,0.45)] transition-transform duration-200 ease-out ${
+                      settingsSubTab === "payments"
+                        ? "translate-x-full"
+                        : "translate-x-0"
+                    }`}
+                  />
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === "studio"}
                     onClick={() => setSettingsSubTab("studio")}
-                    className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-all ${
+                    className={`relative z-10 flex h-9 items-center justify-center gap-2 rounded-full px-3 text-xs font-semibold transition-colors duration-200 ${
                       settingsSubTab === "studio"
-                        ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs"
-                        : "border-slate-200/90 bg-[#FAFAFC] text-[#475569] hover:border-slate-300 hover:bg-white hover:text-[#0F172A]"
+                        ? "text-white"
+                        : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     <FontAwesomeIcon icon={faSliders} className="h-3.5 w-3.5 shrink-0" />
@@ -2680,11 +2772,13 @@ export function DashboardClient({
                   </button>
                   <button
                     type="button"
+                    role="tab"
+                    aria-selected={settingsSubTab === "payments"}
                     onClick={() => setSettingsSubTab("payments")}
-                    className={`flex items-center justify-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium transition-all ${
+                    className={`relative z-10 flex h-9 items-center justify-center gap-2 rounded-full px-3 text-xs font-semibold transition-colors duration-200 ${
                       settingsSubTab === "payments"
-                        ? "border-[#0F172A] bg-[#0F172A] text-white shadow-xs"
-                        : "border-slate-200/90 bg-[#FAFAFC] text-[#475569] hover:border-slate-300 hover:bg-white hover:text-[#0F172A]"
+                        ? "text-white"
+                        : "text-[#475569] hover:text-[#0F172A]"
                     }`}
                   >
                     <FontAwesomeIcon icon={faWallet} className="h-3.5 w-3.5 shrink-0" />
@@ -3891,10 +3985,10 @@ export function DashboardClient({
                 <button
                   type="submit"
                   disabled={savingProfile || uploadingQr || uploadingLogo}
-                  className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-medium text-white transition-all active:scale-[0.99] disabled:opacity-50 ${
+                  className={`flex h-10 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold text-white shadow-xs transition-all active:scale-[0.99] disabled:opacity-50 ${
                     justSavedSettings
-                      ? "bg-emerald-600 hover:bg-emerald-700"
-                      : "bg-[#111111] hover:bg-black"
+                      ? "bg-[#1E8E3E] hover:bg-[#137333]"
+                      : "bg-[#1A73E8] hover:bg-[#1557B0]"
                   }`}
                 >
                   {savingProfile ? (
@@ -3985,7 +4079,7 @@ export function DashboardClient({
                   id="telegram-setup"
                   className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs"
                 >
-                <div className="relative flex flex-col items-center justify-center px-5 pt-6 pb-4 text-center">
+                <div className="relative flex flex-col items-center justify-center bg-[#E4F7FB]/65 px-5 pt-6 pb-4 text-center">
                   {onboardingMode && onboardingStep === 4 && (
                     <button
                       type="button"
@@ -4003,7 +4097,7 @@ export function DashboardClient({
                   )}
                   <FontAwesomeIcon
                     icon={faTelegram}
-                    className="h-12 w-12 text-[#229ED9]"
+                    className="h-16 w-16 text-[#229ED9] sm:h-20 sm:w-20"
                   />
                   <h2 className="font-display-brief mt-3 text-base font-bold text-[#0F172A]">
                     {telegramConnected ? "Telegram Connected" : "Connect Telegram Bot"}

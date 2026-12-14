@@ -154,7 +154,7 @@ export function AdminReportsClient({
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#111111]">
       <header className="sticky top-0 z-20 border-b border-[#E4E4E7] bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <Link
               href="/dashboard"
@@ -199,7 +199,7 @@ export function AdminReportsClient({
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
+      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
         {adminTab === "subscriptions" ? (
           <AdminSubscriptionsPanel
             initialBillingConfig={initialBillingConfig}

@@ -13,11 +13,20 @@ import {
 import { normalizeStorefrontTemplate } from "@/config/storefront-templates";
 import { aggregateOrdersForAnalytics } from "@/modules/analytics/analytics.service";
 import {
+  buildCustomerCrmAndTrends,
+  getCustomerIdentityKey,
+} from "@/lib/crm/customer-crm";
+import {
   acquireVisitDedupSlot,
   hashVisitorIdentifier,
 } from "@/modules/analytics/studio-visits.service";
 import { checkMemoryRateLimit } from "@/lib/cache/ratelimit";
-import { csvCell, sanitizeSpreadsheetText } from "@/lib/export/seller-reports";
+import {
+  buildCustomerDirectory,
+  buildCustomersTsvForSheets,
+  csvCell,
+  sanitizeSpreadsheetText,
+} from "@/lib/export/seller-reports";
 import {
   assertTenantScreenshotKey,
   detectImageMimeFromMagicBytes,
@@ -730,8 +739,9 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
     expect(csvCell(1450)).toBe("1450");
   });
 
-  it("enforces Starter (20 products, 1 photo) vs Studio Pro (₹199/mo or ₹149/mo × 6m, 5 mixed media) plan rules and early-renewal extension", () => {
+  it("enforces Starter (20 products, 1 photo) vs Studio Pro (300 products max, ₹199/mo or ₹149/mo × 6m, 5 mixed media) plan rules and early-renewal extension", () => {
     expect(PLAN_LIMITS.FREE.maxProducts).toBe(20);
+    expect(PLAN_LIMITS.PRO.maxProducts).toBe(300);
     expect(PLAN_LIMITS.FREE.maxMediaPerProduct).toBe(1);
     expect(PLAN_LIMITS.PRO.maxMediaPerProduct).toBe(5);
     expect(PLAN_PRICING.MONTHLY.totalAmountInr).toBe(199);
@@ -844,5 +854,130 @@ describe("Gloombook V1 — Safeguards, Isolation & Domain Invariants", () => {
     expect(normalizedMedia).toHaveLength(3);
     expect(normalizedMedia[0]?.kind).toBe("image");
     expect(normalizedMedia[2]?.kind).toBe("video");
+  });
+
+  it("computes real-time CRM customer profiles, repeat buyers, and 14-day repeat vs new trend points", () => {
+    const now = new Date("2026-12-14T10:00:00.000Z");
+    const commonOrderFields = {
+      sellerId: "s1",
+      productType: "PHYSICAL" as const,
+      screenshotKey: "k",
+      orderToken: "tok1",
+      reviewToken: "rev1",
+      reviewUsed: false,
+      verifiedVia: "DASHBOARD" as const,
+      telegramMessageId: null,
+      shippingAddress: { line1: "12 MG Rd", city: "Bengaluru", state: "KA", pincode: "560001" },
+      rejectedAt: null,
+    };
+    const orders = [
+      {
+        ...commonOrderFields,
+        id: "o1",
+        productId: "p1",
+        productTitle: "Ceramic Bowl",
+        quantity: 2,
+        amountInr: 1200,
+        utrNumber: "111111111111",
+        buyerName: "Ananya",
+        buyerEmail: "ananya@example.com",
+        buyerPhone: "9876543210",
+        status: "CONFIRMED" as const,
+        createdAt: "2026-12-12T08:00:00.000Z",
+        confirmedAt: "2026-12-12T08:05:00.000Z",
+      },
+      {
+        ...commonOrderFields,
+        id: "o2",
+        productId: "p2",
+        productTitle: "Matcha Whisk",
+        quantity: 1,
+        amountInr: 800,
+        utrNumber: "222222222222",
+        buyerName: "Ananya",
+        buyerEmail: "ananya@example.com",
+        buyerPhone: "9876543210",
+        status: "SHIPPED" as const,
+        createdAt: "2026-12-14T07:00:00.000Z",
+        confirmedAt: "2026-12-14T07:10:00.000Z",
+      },
+      {
+        ...commonOrderFields,
+        id: "o3",
+        productId: "p1",
+        productTitle: "Ceramic Bowl",
+        quantity: 1,
+        amountInr: 600,
+        utrNumber: "333333333333",
+        buyerName: "Rohan",
+        buyerEmail: "rohan@example.com",
+        buyerPhone: "9123456789",
+        status: "CONFIRMED" as const,
+        createdAt: "2026-12-14T09:00:00.000Z",
+        confirmedAt: "2026-12-14T09:05:00.000Z",
+      },
+    ];
+
+    const crm = buildCustomerCrmAndTrends(orders, now);
+    expect(crm.totalCustomersCount).toBe(2);
+    expect(crm.repeatCustomersCount).toBe(1);
+    expect(crm.repeatRatePercent).toBe(50);
+    expect(crm.customers[0]?.name).toBe("Ananya");
+    expect(crm.customers[0]?.isRepeat).toBe(true);
+    expect(crm.customers[0]?.ordersCount).toBe(2);
+    expect(crm.customers[0]?.totalSpentInr).toBe(2000);
+    expect(crm.customers[0]?.city).toBe("Bengaluru");
+    expect(crm.customers[0]?.state).toBe("KA");
+    expect(crm.customers[0]?.products.map((p) => p.title)).toEqual([
+      "Ceramic Bowl",
+      "Matcha Whisk",
+    ]);
+
+    expect(buildCustomerCrmAndTrends(orders, now, 7).dailyTrends).toHaveLength(7);
+    expect(buildCustomerCrmAndTrends(orders, now, 30).dailyTrends).toHaveLength(30);
+    expect(
+      getCustomerIdentityKey({
+        id: "x",
+        buyerEmail: " Ananya@Example.com ",
+        buyerPhone: "9876543210",
+        buyerName: "Ananya",
+      })
+    ).toBe("ananya@example.com");
+
+    const todayPoint = crm.dailyTrends[crm.dailyTrends.length - 1]!;
+    expect(todayPoint.orders).toBe(2);
+    expect(todayPoint.repeatOrders).toBe(1);
+    expect(todayPoint.newOrders).toBe(1);
+
+    const directory = buildCustomerDirectory(orders);
+    expect(directory).toHaveLength(2);
+    expect(directory[0]?.unitsBought).toBe(3);
+    expect(directory[0]?.productsBought).toContain("Matcha Whisk x1");
+    expect(directory[0]?.productsBought).toContain("Ceramic Bowl x2");
+
+    const tsv = buildCustomersTsvForSheets([
+      ...orders,
+      {
+        ...commonOrderFields,
+        id: "o4",
+        productId: "p3",
+        productTitle: "Terracotta Cup",
+        quantity: 1,
+        amountInr: 450,
+        utrNumber: "444444444444",
+        buyerName: "=SUM(1,2)",
+        buyerEmail: "safe@example.com",
+        buyerPhone: "9999999999",
+        status: "CONFIRMED" as const,
+        createdAt: "2026-12-14T09:30:00.000Z",
+        confirmedAt: "2026-12-14T09:35:00.000Z",
+      },
+    ]);
+    const tsvLines = tsv.split("\n");
+    expect(tsvLines[0]).toContain("Customer Type\tPhone");
+    expect(tsvLines[0]).toContain("Products Purchased");
+    expect(tsvLines.some((line) => line.includes("Repeat (2 orders)"))).toBe(true);
+    expect(tsvLines.some((line) => line.includes("1st Order"))).toBe(true);
+    expect(tsvLines.some((line) => line.startsWith("'=SUM(1,2)\t"))).toBe(true);
   });
 });

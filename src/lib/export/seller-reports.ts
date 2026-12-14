@@ -1,7 +1,7 @@
 "use client";
 
 import { formatIstDateTime } from "@/lib/time";
-import type { Order } from "@/types/domain";
+import type { Order, StudioSubscriber } from "@/types/domain";
 
 export interface ReportSellerMeta {
   businessName: string;
@@ -23,8 +23,11 @@ export interface CustomerDirectoryRow {
   pincode: string;
   totalOrders: number;
   confirmedOrders: number;
+  unitsBought: number;
   totalSpentInr: number;
+  productsBought: string;
   lastProduct: string;
+  firstOrderAt: string;
   lastOrderAt: string;
 }
 
@@ -73,7 +76,10 @@ function formatPdfInr(amount: number): string {
 }
 
 export function buildCustomerDirectory(orders: Order[]): CustomerDirectoryRow[] {
-  const map = new Map<string, CustomerDirectoryRow>();
+  const map = new Map<
+    string,
+    CustomerDirectoryRow & { productMap: Map<string, number> }
+  >();
   const sorted = [...orders].sort(
     (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
   );
@@ -83,9 +89,14 @@ export function buildCustomerDirectory(orders: Order[]): CustomerDirectoryRow[] 
     const cleanEmail = o.buyerEmail.trim().toLowerCase();
     const key = cleanPhone || cleanEmail || o.id;
     const isConfirmed = o.status === "CONFIRMED" || o.status === "SHIPPED";
+    const qty = Math.max(1, o.quantity ?? 1);
+    const itemLabel = o.selectedVariant
+      ? `${o.productTitle} (${o.selectedVariant})`
+      : o.productTitle;
 
     const existing = map.get(key);
     if (!existing) {
+      const productMap = new Map<string, number>([[itemLabel, qty]]);
       map.set(key, {
         key,
         name: o.buyerName.trim(),
@@ -96,14 +107,24 @@ export function buildCustomerDirectory(orders: Order[]): CustomerDirectoryRow[] 
         pincode: o.shippingAddress?.pincode || "",
         totalOrders: 1,
         confirmedOrders: isConfirmed ? 1 : 0,
+        unitsBought: qty,
         totalSpentInr: isConfirmed ? o.amountInr : 0,
-        lastProduct: o.selectedVariant
-          ? `${o.productTitle} (${o.selectedVariant})`
-          : o.productTitle,
+        productsBought: "",
+        lastProduct: itemLabel,
+        firstOrderAt: o.createdAt,
         lastOrderAt: o.createdAt,
+        productMap,
       });
     } else {
       existing.totalOrders += 1;
+      existing.unitsBought += qty;
+      existing.productMap.set(
+        itemLabel,
+        (existing.productMap.get(itemLabel) ?? 0) + qty
+      );
+      if (new Date(o.createdAt).getTime() < new Date(existing.firstOrderAt).getTime()) {
+        existing.firstOrderAt = o.createdAt;
+      }
       if (isConfirmed) {
         existing.confirmedOrders += 1;
         existing.totalSpentInr += o.amountInr;
@@ -116,12 +137,19 @@ export function buildCustomerDirectory(orders: Order[]): CustomerDirectoryRow[] 
     }
   }
 
-  return Array.from(map.values()).sort(
-    (a, b) =>
-      b.totalSpentInr - a.totalSpentInr ||
-      b.totalOrders - a.totalOrders ||
-      new Date(b.lastOrderAt).getTime() - new Date(a.lastOrderAt).getTime()
-  );
+  return Array.from(map.values())
+    .map(({ productMap, ...row }) => ({
+      ...row,
+      productsBought: Array.from(productMap.entries())
+        .map(([label, q]) => `${label} x${q}`)
+        .join(", "),
+    }))
+    .sort(
+      (a, b) =>
+        b.totalSpentInr - a.totalSpentInr ||
+        b.totalOrders - a.totalOrders ||
+        new Date(b.lastOrderAt).getTime() - new Date(a.lastOrderAt).getTime()
+    );
 }
 
 function buildReportSummary(orders: Order[]) {
@@ -235,6 +263,7 @@ function buildOrderRowValues(o: Order): Array<string | number> {
 
 const CUSTOMER_HEADERS = [
   "Customer Name",
+  "Customer Type",
   "Phone",
   "Email",
   "City",
@@ -242,14 +271,19 @@ const CUSTOMER_HEADERS = [
   "PIN Code",
   "Total Orders",
   "Confirmed Orders",
+  "Units Purchased",
   "Total Spent (INR)",
+  "Products Purchased",
   "Last Product Bought",
+  "First Order (IST)",
   "Last Order (IST)",
 ] as const;
 
 function buildCustomerRowValues(c: CustomerDirectoryRow): Array<string | number> {
+  const isRepeat = c.confirmedOrders > 1 || c.totalOrders > 1;
   return [
     c.name,
+    isRepeat ? `Repeat (${c.totalOrders} orders)` : "1st Order",
     c.phone,
     c.email,
     c.city,
@@ -257,10 +291,99 @@ function buildCustomerRowValues(c: CustomerDirectoryRow): Array<string | number>
     c.pincode,
     c.totalOrders,
     c.confirmedOrders,
+    c.unitsBought,
     c.totalSpentInr,
+    c.productsBought || c.lastProduct,
     c.lastProduct,
+    formatIstDateTime(c.firstOrderAt),
     formatIstDateTime(c.lastOrderAt),
   ];
+}
+
+function tsvCell(value: string | number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  const raw =
+    typeof value === "number" ? String(value) : sanitizeSpreadsheetText(String(value));
+  return raw.replace(/[\t\r\n]+/g, " ");
+}
+
+function toTsvLine(values: readonly (string | number | null | undefined)[]): string {
+  return values.map(tsvCell).join("\t");
+}
+
+/**
+ * Formats the seller's customer CRM directory as tab-separated values (TSV)
+ * so pasting into Google Sheets or Microsoft Excel populates columns cleanly.
+ */
+export function buildCustomersTsvForSheets(orders: Order[]): string {
+  const customers = buildCustomerDirectory(orders);
+  const lines: string[] = [toTsvLine(CUSTOMER_HEADERS)];
+  for (const c of customers) {
+    lines.push(toTsvLine(buildCustomerRowValues(c)));
+  }
+  return lines.join("\n");
+}
+
+const SUBSCRIBER_HEADERS = [
+  "Subscriber Name",
+  "Email",
+  "Phone",
+  "Push Alerts",
+  "Subscribed (IST)",
+] as const;
+
+function buildSubscriberRowValues(s: StudioSubscriber): Array<string | number> {
+  return [
+    s.name,
+    s.email,
+    s.phone ? `+91 ${s.phone}` : "",
+    s.pushEnabled ? "Active" : "Email / Contact",
+    formatIstDateTime(s.createdAt),
+  ];
+}
+
+export async function exportSubscribersReport(params: {
+  format: "excel" | "csv" | "tsv";
+  subscribers: StudioSubscriber[];
+  seller: ReportSellerMeta;
+}): Promise<string | void> {
+  if (params.format === "tsv") {
+    const lines = [
+      toTsvLine(SUBSCRIBER_HEADERS),
+      ...params.subscribers.map((s) => toTsvLine(buildSubscriberRowValues(s))),
+    ];
+    return lines.join("\n");
+  }
+
+  const slugPart = sanitizeFilePart(params.seller.slug);
+
+  if (params.format === "csv") {
+    const lines = [
+      toCsvLine(SUBSCRIBER_HEADERS),
+      ...params.subscribers.map((s) => toCsvLine(buildSubscriberRowValues(s))),
+    ];
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+      type: "text/csv;charset=utf-8;",
+    });
+    triggerBlobDownload(`${slugPart}-subscribers.csv`, blob);
+    return;
+  }
+
+  const { default: writeXlsxFile } = await import("write-excel-file/browser");
+  const sheet = {
+    sheet: "Subscribers",
+    data: [
+      SUBSCRIBER_HEADERS.map((h) => ({ value: h, fontWeight: "bold" as const })),
+      ...params.subscribers.map((s) =>
+        buildSubscriberRowValues(s).map((v) =>
+          typeof v === "number"
+            ? { value: v, type: Number }
+            : { value: sanitizeSpreadsheetText(v) }
+        )
+      ),
+    ],
+  };
+  await writeXlsxFile([sheet]).toFile(`${slugPart}-subscribers.xlsx`);
 }
 
 function toCsvLine(values: readonly (string | number | null | undefined)[]): string {
@@ -574,11 +697,12 @@ export async function exportSellerReport(params: {
       head: [
         [
           "Customer",
+          "Type",
           "Phone",
           "Email",
           "Location",
+          "Products Purchased",
           "Orders",
-          "Confirmed",
           "Total Spent",
         ],
       ],
@@ -586,14 +710,15 @@ export async function exportSellerReport(params: {
         summary.customers.length > 0
           ? summary.customers.map((c) => [
               c.name,
+              c.confirmedOrders > 1 || c.totalOrders > 1 ? "Repeat" : "1st Order",
               c.phone,
               c.email,
               c.city ? `${c.city}${c.pincode ? ` (${c.pincode})` : ""}` : "—",
-              String(c.totalOrders),
-              String(c.confirmedOrders),
+              c.productsBought || c.lastProduct,
+              `${c.confirmedOrders}/${c.totalOrders}`,
               formatPdfInr(c.totalSpentInr),
             ])
-          : [["—", "No customers in selected period", "", "", "", "", ""]],
+          : [["—", "No customers in selected period", "", "", "", "", "", ""]],
       styles: {
         fontSize: 7.5,
         cellPadding: 2,

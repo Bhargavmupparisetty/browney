@@ -1,34 +1,15 @@
+import {
+  buildCustomerCrmAndTrends,
+  isConfirmedRevenueOrder,
+} from "@/lib/crm/customer-crm";
 import { getAdminDb } from "@/lib/firebase/admin";
 import { formatIstDateTime, getIstPeriodBounds } from "@/lib/time";
-import type {
-  DailyAnalyticsPoint,
-  Order,
-  SellerAnalyticsSummary,
-} from "@/types/domain";
-
-function toIstDateKey(isoOrDate: string | Date): string {
-  const date = typeof isoOrDate === "string" ? new Date(isoOrDate) : isoOrDate;
-  return date.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-}
-
-function formatShortDayLabel(dateKey: string): string {
-  const [y, m, d] = dateKey.split("-").map(Number);
-  if (!y || !m || !d) return dateKey;
-  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-IN", {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  });
-}
-
-function isConfirmedRevenueStatus(status: Order["status"]): boolean {
-  return status === "CONFIRMED" || status === "SHIPPED";
-}
+import type { Order, SellerAnalyticsSummary } from "@/types/domain";
 
 /**
- * Pure IST (`Asia/Kolkata`) financial ledger aggregator.
+ * Pure IST (`Asia/Kolkata`) financial ledger & CRM aggregator.
  * Counts both `CONFIRMED` and `SHIPPED` orders as bank-verified revenue (anchored to `confirmedAt`)
- * so marking an order as shipped never drops revenue from Today, Month, Lifetime, or Top Products.
+ * so marking an order as shipped never drops revenue from Today, Month, Lifetime, CRM, or Top Products.
  */
 export function aggregateOrdersForAnalytics(
   orders: Order[],
@@ -53,23 +34,8 @@ export function aggregateOrdersForAnalytics(
     { productId: string; title: string; unitsSold: number; revenueInr: number }
   >();
 
-  // Build 14-day IST rolling bucket map (oldest -> today)
-  const trendBuckets = new Map<string, DailyAnalyticsPoint>();
-  const istNowMs = now.getTime();
-  for (let offset = 13; offset >= 0; offset -= 1) {
-    const key = toIstDateKey(new Date(istNowMs - offset * 86_400_000));
-    if (!trendBuckets.has(key)) {
-      trendBuckets.set(key, {
-        dateKey: key,
-        label: formatShortDayLabel(key),
-        orders: 0,
-        revenueInr: 0,
-      });
-    }
-  }
-
   for (const order of orders) {
-    if (isConfirmedRevenueStatus(order.status)) {
+    if (isConfirmedRevenueOrder(order)) {
       const confirmedStamp =
         order.confirmedAt || order.shippedAt || order.createdAt;
       const units = Math.max(1, order.quantity ?? 1);
@@ -101,12 +67,6 @@ export function aggregateOrdersForAnalytics(
       existing.unitsSold += units;
       existing.revenueInr += order.amountInr;
       productMap.set(order.productId, existing);
-
-      const dayBucket = trendBuckets.get(toIstDateKey(confirmedStamp));
-      if (dayBucket) {
-        dayBucket.orders += 1;
-        dayBucket.revenueInr += order.amountInr;
-      }
     } else if (order.status === "PENDING") {
       pendingPipelineInr += order.amountInr;
       pendingOrdersCount += 1;
@@ -114,6 +74,8 @@ export function aggregateOrdersForAnalytics(
       rejectedOrdersCount += 1;
     }
   }
+
+  const crm = buildCustomerCrmAndTrends(orders, now);
 
   const momGrowthPercent =
     prevMonthRevenueInr > 0
@@ -144,8 +106,11 @@ export function aggregateOrdersForAnalytics(
     pendingOrdersCount,
     rejectedOrdersCount,
     averageOrderValueInr,
+    totalCustomersCount: crm.totalCustomersCount,
+    repeatCustomersCount: crm.repeatCustomersCount,
+    repeatRatePercent: crm.repeatRatePercent,
     topProducts,
-    dailyTrends: Array.from(trendBuckets.values()),
+    dailyTrends: crm.dailyTrends,
   };
 }
 

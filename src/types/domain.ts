@@ -401,6 +401,29 @@ export interface DailyAnalyticsPoint {
   label: string;   // e.g. "13 Dec"
   orders: number;
   revenueInr: number;
+  newOrders: number;
+  repeatOrders: number;
+}
+
+export interface CrmCustomerRecord {
+  key: string;
+  name: string;
+  email: string;
+  phone: string;
+  city?: string;
+  state?: string;
+  ordersCount: number;
+  unitsCount: number;
+  totalSpentInr: number;
+  firstOrderAt: string;
+  lastOrderAt: string;
+  isRepeat: boolean;
+  products: Array<{
+    productId: string;
+    title: string;
+    quantity: number;
+    spentInr: number;
+  }>;
 }
 
 export interface SellerAnalyticsSummary {
@@ -416,6 +439,9 @@ export interface SellerAnalyticsSummary {
   pendingOrdersCount: number;
   rejectedOrdersCount: number;
   averageOrderValueInr: number;
+  totalCustomersCount: number;
+  repeatCustomersCount: number;
+  repeatRatePercent: number;
   topProducts: Array<{
     productId: string;
     title: string;

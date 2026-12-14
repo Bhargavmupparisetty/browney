@@ -41,7 +41,7 @@ export const PLAN_LIMITS = {
     allowLogoBrandedQr: false,
   },
   PRO: {
-    maxProducts: Number.POSITIVE_INFINITY,
+    maxProducts: 300,
     maxMediaPerProduct: 5,
     allowProductVideos: true,
     maxTelegramChats: 1,

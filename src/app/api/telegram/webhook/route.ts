@@ -713,11 +713,17 @@ export async function POST(request: Request) {
         } else {
           await setTelegramSessionClosed(existingSeller.id, false);
           const homeView = buildConsoleHomeView(existingSeller);
-          await sendTelegramMessage({
+          const sendRes = await sendTelegramMessage({
             chatId,
             html: homeView.html,
             inlineKeyboard: homeView.keyboard,
           });
+          if (!sendRes.ok) {
+            logger.warn("TELEGRAM_WEBHOOK", "Failed sending /start console menu", {
+              sellerId: existingSeller.id,
+              error: sendRes.error,
+            });
+          }
         }
       } else {
         await sendTelegramMessage({

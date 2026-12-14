@@ -156,7 +156,7 @@ export function ProductDetailClient({
     <div className={`min-h-screen pb-24 lg:pb-12 ${themeStyles.page}`}>
       {/* Theme-Aware Compact Top Bar — Reactive two-row on narrow mobile */}
       <header className={`sticky top-0 z-20 ${themeStyles.topBar}`}>
-        <div className="mx-auto flex max-w-[1400px] flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
+        <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-6 sm:py-3 lg:px-8">
           <Link
             href={`/gloombook/${seller.slug}`}
             className={`inline-flex min-w-0 items-center gap-2 text-[clamp(0.875rem,3.8vw,1rem)] font-medium ${themeStyles.topBarText} hover:opacity-80`}
@@ -203,7 +203,7 @@ export function ProductDetailClient({
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1400px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
+      <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-12 lg:gap-12">
           {/* Left: Full-Size Zoomable Photo & Video Gallery */}
           <div className="space-y-3 lg:col-span-7">
@@ -608,7 +608,7 @@ export function ProductDetailClient({
 
       {/* Sticky Bottom Buy Bar (Mobile) */}
       <div className={`fixed inset-x-0 bottom-0 z-30 border-t px-4 py-3 backdrop-blur lg:hidden ${themeStyles.topBar}`}>
-        <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-3">
+        <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-3">
           <div>
             <p className={`text-[11px] ${isPerformance ? "text-slate-300" : themeStyles.muted}`}>Price</p>
             <p className={`font-mono-tabular text-base font-bold ${themeStyles.topBarText}`}>

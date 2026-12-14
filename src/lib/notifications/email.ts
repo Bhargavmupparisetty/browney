@@ -378,7 +378,7 @@ export async function sendSubscriptionApprovedEmail(params: {
      <div style="border-radius:12px;background:#ECFDF5;border:1px solid #A7F3D0;padding:14px;margin:14px 0;color:#065F46;">
        <strong>Active Until:</strong> ${escapeHtml(params.expiresAtFormatted)} IST
      </div>
-     <p style="color:#475569;">All 9 storefront themes, unlimited products, up to 5 photos/videos per product, daily Telegram trend graphs, Live QR buyer pings, and Customer Directory are now unlocked.</p>
+     <p style="color:#475569;">All 9 storefront themes, up to 300 products, up to 5 photos/videos per product, daily Telegram trend graphs, Live QR buyer pings, and real-time CRM are now unlocked.</p>
      <p><a href="${studioUrl}" style="display:inline-block;background:#0F172A;color:#FFFFFF;text-decoration:none;padding:12px 24px;border-radius:12px;font-weight:500;font-size:14px;">Open Seller Studio →</a></p>`
   );
 

@@ -64,20 +64,23 @@ export async function createProduct(
 
   const seller = sellerSnap.data() as SellerProfile;
   const isPro = isSellerProActive(seller);
+  const maxProducts = isPro
+    ? PLAN_LIMITS.PRO.maxProducts
+    : PLAN_LIMITS.FREE.maxProducts;
 
-  if (!isPro) {
-    const existingSnap = await db
-      .collection("sellers")
-      .doc(sellerId)
-      .collection("products")
-      .get();
-    if (existingSnap.size >= PLAN_LIMITS.FREE.maxProducts) {
-      throw new AppError(
-        "FORBIDDEN",
-        `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for unlimited products.`,
-        403
-      );
-    }
+  const existingSnap = await db
+    .collection("sellers")
+    .doc(sellerId)
+    .collection("products")
+    .get();
+  if (existingSnap.size >= maxProducts) {
+    throw new AppError(
+      "FORBIDDEN",
+      isPro
+        ? `Studio Pro supports up to ${PLAN_LIMITS.PRO.maxProducts} products per store. Remove an existing product to add a new one.`
+        : `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for up to ${PLAN_LIMITS.PRO.maxProducts} products.`,
+      403
+    );
   }
 
   const rawImages =

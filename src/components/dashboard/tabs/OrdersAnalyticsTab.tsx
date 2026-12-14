@@ -6,20 +6,24 @@ import {
   faArrowTrendUp,
   faArrowUpRightFromSquare,
   faBoxOpen,
-  faChartColumn,
   faChevronDown,
   faCircleCheck,
   faCircleNotch,
   faCircleXmark,
+  faClock,
   faDownload,
   faFileLines,
+  faIndianRupeeSign,
   faMagnifyingGlass,
   faReceipt,
+  faRepeat,
   faRotateLeft,
   faTable,
   faTrophy,
   faUsers,
 } from "@fortawesome/free-solid-svg-icons";
+import { CrmChartsSection } from "@/components/dashboard/tabs/CrmChartsSection";
+import { buildCustomerCrmAndTrends } from "@/lib/crm/customer-crm";
 import {
   exportSellerReport,
   type ReportFormat,
@@ -59,6 +63,7 @@ export interface OrdersAnalyticsTabProps {
   setTrackingNumberDraft: (val: string) => void;
   trackingUrlDraft: string;
   setTrackingUrlDraft: (val: string) => void;
+  onOpenCustomersTab?: () => void;
   handleVerifyOrder: (
     orderId: string,
     nextStatus: "PENDING" | "CONFIRMED" | "SHIPPED" | "REJECTED",
@@ -122,6 +127,7 @@ export function OrdersAnalyticsTab({
   setTrackingNumberDraft,
   trackingUrlDraft,
   setTrackingUrlDraft,
+  onOpenCustomersTab,
   handleVerifyOrder,
 }: OrdersAnalyticsTabProps) {
   const [confirmAction, setConfirmAction] = useState<{
@@ -137,8 +143,6 @@ export function OrdersAnalyticsTab({
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [exportingReport, setExportingReport] = useState(false);
   const [visibleOrderCount, setVisibleOrderCount] = useState(25);
-  const [chartMetric, setChartMetric] = useState<"revenue" | "orders">("revenue");
-  const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -249,41 +253,15 @@ export function OrdersAnalyticsTab({
     .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
     .reduce((sum, o) => sum + o.amountInr, 0);
 
-  // Build 14-day trend series (uses server-computed dailyTrends or falls back cleanly from orders)
-  const dailyTrendSeries =
-    analytics.dailyTrends && analytics.dailyTrends.length > 0
-      ? analytics.dailyTrends
-      : Array.from({ length: 14 }, (_, idx) => {
-          const d = new Date(Date.now() - (13 - idx) * 86_400_000);
-          const dateKey = toIstDateKey(d.toISOString());
-          const label = d.toLocaleDateString("en-IN", {
-            day: "numeric",
-            month: "short",
-            timeZone: "Asia/Kolkata",
-          });
-          const dayConfirmed = orders.filter(
-            (o) =>
-              (o.status === "CONFIRMED" || o.status === "SHIPPED") &&
-              toIstDateKey(o.confirmedAt || o.shippedAt || o.createdAt) === dateKey
-          );
-          return {
-            dateKey,
-            label,
-            orders: dayConfirmed.length,
-            revenueInr: dayConfirmed.reduce((s, o) => s + o.amountInr, 0),
-          };
-        });
-
-  const trendTotalRevenue = dailyTrendSeries.reduce((s, d) => s + d.revenueInr, 0);
-  const trendTotalOrders = dailyTrendSeries.reduce((s, d) => s + d.orders, 0);
-  const maxTrendValue = Math.max(
-    ...dailyTrendSeries.map((d) =>
-      chartMetric === "revenue" ? d.revenueInr : d.orders
-    ),
-    1
-  );
-  const activeDayPoint =
-    dailyTrendSeries.find((d) => d.dateKey === hoveredDayKey) || null;
+  // Real-time Customer CRM aggregation (updates instantly on every Confirm/Ship/Undo)
+  const liveCrm = buildCustomerCrmAndTrends(orders);
+  const crmCustomers = liveCrm.customers;
+  const totalCustomersCount = liveCrm.totalCustomersCount;
+  const repeatCustomersCount = liveCrm.repeatCustomersCount;
+  const repeatRatePercent = liveCrm.repeatRatePercent;
+  const totalRepeatOrdersLifetime = crmCustomers
+    .filter((c) => c.isRepeat)
+    .reduce((s, c) => s + c.ordersCount, 0);
   const maxTopProductRev = Math.max(
     ...analytics.topProducts.map((p) => p.revenueInr),
     1
@@ -291,376 +269,182 @@ export function OrdersAnalyticsTab({
 
   return (
     <div className="space-y-6 py-8">
-      {/* Unified Ledger Metric Strip — 2x2 Compact on Phone, 4x1 on Desktop */}
-      <div className="grid grid-cols-2 overflow-hidden rounded-2xl border border-slate-200/90 bg-white lg:grid-cols-4">
-        <div className="min-w-0 border-r border-b border-slate-200/80 p-4 sm:p-5 lg:border-b-0">
-          <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-            Today · IST
+      {/* Google Material You Full-Color-Filled Separate KPI Cards */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
+        {/* 1. Google Blue Fill — Total Studio Customers */}
+        <button
+          type="button"
+          onClick={() => onOpenCustomersTab?.()}
+          className="min-w-0 rounded-2xl bg-[#E8F0FE] p-4 text-left transition-colors hover:bg-[#DCE7FE] sm:p-5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#174EA6]">
+              Customers
+            </p>
+            <FontAwesomeIcon
+              icon={faUsers}
+              className="h-4 w-4 shrink-0 text-[#1967D2]"
+            />
+          </div>
+          <p className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#0D2B5C] sm:text-[26px]">
+            {formatCompactCount(totalCustomersCount)}
           </p>
+          <p className="mt-1 truncate text-[11px] font-medium text-[#1967D2]">
+            {onOpenCustomersTab ? "View directory →" : "Bought from studio"}
+          </p>
+        </button>
+
+        {/* 2. Google Purple Fill — Repeat Customers */}
+        <div className="min-w-0 rounded-2xl bg-[#F3E8FD] p-4 transition-colors hover:bg-[#EAD6FC] sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#681DA8]">
+              Repeat Buyers
+            </p>
+            <FontAwesomeIcon
+              icon={faRepeat}
+              className="h-4 w-4 shrink-0 text-[#8430CE]"
+            />
+          </div>
+          <p className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#3E0F66] sm:text-[26px]">
+            {formatCompactCount(repeatCustomersCount)}
+          </p>
+          <p className="mt-1 truncate text-[11px] font-medium text-[#7627BB]">
+            {repeatRatePercent}% · {totalRepeatOrdersLifetime} repeat orders
+          </p>
+        </div>
+
+        {/* 3. Google Green Fill — Today's Verified Sales */}
+        <div className="min-w-0 rounded-2xl bg-[#E6F4EA] p-4 transition-colors hover:bg-[#D8EEDF] sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#0D652D]">
+              Today · IST
+            </p>
+            <FontAwesomeIcon
+              icon={faIndianRupeeSign}
+              className="h-4 w-4 shrink-0 text-[#137333]"
+            />
+          </div>
           <p
             title={formatInr(analytics.todayRevenueInr)}
-            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
+            className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#063B1A] sm:text-[26px]"
           >
             {formatCompactInr(analytics.todayRevenueInr)}
           </p>
-          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+          <p className="mt-1 truncate text-[11px] font-medium text-[#137333]">
             {formatCompactCount(analytics.todayConfirmedCount)} verified{" "}
             {analytics.todayConfirmedCount === 1 ? "order" : "orders"}
           </p>
         </div>
 
-        <div className="min-w-0 border-b border-slate-200/80 p-4 sm:p-5 lg:border-r lg:border-b-0">
-          <div className="flex items-center justify-between gap-1.5">
-            <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
+        {/* 4. Google Cyan/Teal Fill — This Month */}
+        <div className="min-w-0 rounded-2xl bg-[#E4F7FB] p-4 transition-colors hover:bg-[#D4F0F7] sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#005766]">
               This Month
             </p>
+            <FontAwesomeIcon
+              icon={faArrowTrendUp}
+              className="h-4 w-4 shrink-0 text-[#007B83]"
+            />
+          </div>
+          <p
+            title={formatInr(analytics.monthRevenueInr)}
+            className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#003640] sm:text-[26px]"
+          >
+            {formatCompactInr(analytics.monthRevenueInr)}
+          </p>
+          <p className="mt-1 flex items-center gap-1.5 truncate text-[11px] font-medium text-[#007B83]">
+            <span>{formatCompactCount(analytics.monthConfirmedCount)} confirmed</span>
             {analytics.momGrowthPercent !== null && (
               <span
-                className={`font-mono-tabular shrink-0 text-[10px] font-semibold sm:text-[11px] ${
+                className={`font-mono-tabular font-bold ${
                   analytics.momGrowthPercent >= 0
-                    ? "text-emerald-700"
-                    : "text-red-700"
+                    ? "text-[#0D652D]"
+                    : "text-[#A50E0E]"
                 }`}
               >
                 {analytics.momGrowthPercent >= 0 ? "+" : ""}
                 {analytics.momGrowthPercent}%
               </span>
             )}
-          </div>
-          <p
-            title={formatInr(analytics.monthRevenueInr)}
-            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
-          >
-            {formatCompactInr(analytics.monthRevenueInr)}
-          </p>
-          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
-            {formatCompactCount(analytics.monthConfirmedCount)} confirmed
           </p>
         </div>
 
-        <div className="min-w-0 border-r border-slate-200/80 p-4 sm:p-5">
-          <p className="flex items-center gap-1.5 text-[11px] font-medium text-[#64748B] sm:text-xs">
-            {analytics.pendingOrdersCount > 0 && (
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-500" />
-            )}
-            Pending Check
-          </p>
+        {/* 5. Google Yellow/Amber Fill — Pending Check */}
+        <div className="min-w-0 rounded-2xl bg-[#FEF7E0] p-4 transition-colors hover:bg-[#FDEFC8] sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#8F4D00]">
+              Pending Check
+            </p>
+            <FontAwesomeIcon
+              icon={faClock}
+              className="h-4 w-4 shrink-0 text-[#B06000]"
+            />
+          </div>
           <p
             title={formatInr(analytics.pendingPipelineInr)}
-            className={`font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight sm:mt-1.5 sm:text-2xl ${
-              analytics.pendingOrdersCount > 0
-                ? "text-amber-700"
-                : "text-[#0F172A]"
-            }`}
+            className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#5C3100] sm:text-[26px]"
           >
             {formatCompactInr(analytics.pendingPipelineInr)}
           </p>
-          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+          <p className="mt-1 truncate text-[11px] font-medium text-[#B06000]">
             {formatCompactCount(analytics.pendingOrdersCount)} awaiting UTR
           </p>
         </div>
 
-        <div className="min-w-0 p-4 sm:p-5">
-          <p className="text-[11px] font-medium text-[#64748B] sm:text-xs">
-            Lifetime
-          </p>
+        {/* 6. Google Coral/Red Fill — Lifetime Revenue */}
+        <div className="min-w-0 rounded-2xl bg-[#FCE8E6] p-4 transition-colors hover:bg-[#FAD8D4] sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-semibold text-[#A50E0E]">
+              Lifetime
+            </p>
+            <FontAwesomeIcon
+              icon={faTrophy}
+              className="h-4 w-4 shrink-0 text-[#C5221F]"
+            />
+          </div>
           <p
             title={formatInr(analytics.lifetimeRevenueInr)}
-            className="font-mono-tabular mt-1 truncate text-xl font-bold tracking-tight text-[#0F172A] sm:mt-1.5 sm:text-2xl"
+            className="font-mono-tabular mt-2.5 truncate text-2xl font-bold tracking-tight text-[#660808] sm:text-[26px]"
           >
             {formatCompactInr(analytics.lifetimeRevenueInr)}
           </p>
-          <p className="mt-1 truncate text-[11px] text-[#64748B] sm:text-xs">
+          <p className="mt-1 truncate text-[11px] font-medium text-[#C5221F]">
             Avg {formatCompactInr(analytics.averageOrderValueInr)} ·{" "}
             {formatCompactCount(analytics.lifetimeConfirmedCount)} total
           </p>
         </div>
       </div>
 
-      {/* 14-Day Sales & Purchase Trend Graph */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.18)] sm:p-6">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex items-center gap-2">
-              <FontAwesomeIcon
-                icon={faArrowTrendUp}
-                className="h-3.5 w-3.5 text-emerald-600"
-              />
-              <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-                14-Day Sales Trend
-              </h2>
-            </div>
-            <p className="mt-0.5 text-xs text-[#64748B]">
-              {activeDayPoint ? (
-                <>
-                  <strong className="font-semibold text-[#0F172A]">
-                    {activeDayPoint.label}
-                  </strong>
-                  {" · "}
-                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                    {formatInr(activeDayPoint.revenueInr)}
-                  </span>
-                  {" · "}
-                  <span className="font-mono-tabular">
-                    {activeDayPoint.orders}{" "}
-                    {activeDayPoint.orders === 1 ? "purchase" : "purchases"}
-                  </span>
-                </>
-              ) : (
-                <>
-                  Last 14 days (IST) ·{" "}
-                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                    {formatInr(trendTotalRevenue)}
-                  </span>{" "}
-                  across{" "}
-                  <span className="font-mono-tabular font-semibold text-[#0F172A]">
-                    {trendTotalOrders}
-                  </span>{" "}
-                  {trendTotalOrders === 1 ? "order" : "orders"}
-                </>
-              )}
-            </p>
-          </div>
-
-          <div className="inline-flex self-start border-b border-slate-200 sm:self-auto">
-            {(
-              [
-                { id: "revenue" as const, label: "Revenue (₹)" },
-                { id: "orders" as const, label: "Purchases" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setChartMetric(opt.id)}
-                className={`-mb-px px-3 py-1.5 text-xs font-medium transition-colors ${
-                  chartMetric === opt.id
-                    ? "border-b-2 border-[#0F172A] text-[#0F172A]"
-                    : "text-[#64748B] hover:text-[#0F172A]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {trendTotalOrders === 0 ? (
-          <div className="mt-5 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-10 text-center">
-            <FontAwesomeIcon
-              icon={faChartColumn}
-              className="h-7 w-7 text-slate-300"
-            />
-            <p className="mt-3 text-sm font-semibold text-[#0F172A]">
-              No sales trend yet
-            </p>
-            <p className="mt-1 max-w-xs text-xs leading-relaxed text-[#64748B]">
-              Daily revenue and purchase graphs will appear here as soon as your
-              first UPI order is confirmed.
-            </p>
-          </div>
-        ) : (
-          <div className="mt-6">
-            <div className="relative h-44 w-full sm:h-48">
-              {/* Subtle horizontal reference lines */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 flex flex-col justify-between pb-6"
-              >
-                <div className="border-t border-dashed border-slate-100" />
-                <div className="border-t border-dashed border-slate-100" />
-                <div className="border-t border-slate-200/80" />
+      {/* Priority Operational Section: Orders Ledger & UTR Verification (Right After KPIs) */}
+      <section className="rounded-2xl border border-slate-200/90 bg-white shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)]">
+        <div className="space-y-3 border-b border-slate-200/80 px-4 py-4 sm:px-6 sm:py-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <FontAwesomeIcon
+                  icon={faReceipt}
+                  className="h-3.5 w-3.5 text-[#1A73E8]"
+                />
+                <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
+                  Orders &amp; UTR Verification
+                </h2>
+                <span className="font-mono-tabular rounded-full bg-[#E8F0FE] px-2.5 py-0.5 text-[11px] font-bold text-[#174EA6]">
+                  {filteredOrders.length}
+                </span>
               </div>
-
-              <div className="relative flex h-full items-end gap-1.5 sm:gap-2.5">
-                {dailyTrendSeries.map((point, idx) => {
-                  const val =
-                    chartMetric === "revenue" ? point.revenueInr : point.orders;
-                  const heightPct =
-                    val > 0 ? Math.max(8, Math.round((val / maxTrendValue) * 100)) : 0;
-                  const isHovered = hoveredDayKey === point.dateKey;
-                  const showTick =
-                    idx === 0 ||
-                    idx === dailyTrendSeries.length - 1 ||
-                    idx % 3 === 0;
-
-                  return (
-                    <button
-                      key={point.dateKey}
-                      type="button"
-                      onMouseEnter={() => setHoveredDayKey(point.dateKey)}
-                      onMouseLeave={() => setHoveredDayKey(null)}
-                      onFocus={() => setHoveredDayKey(point.dateKey)}
-                      onBlur={() => setHoveredDayKey(null)}
-                      aria-label={`${point.label}: ${point.orders} purchases, ${formatInr(point.revenueInr)}`}
-                      className="group flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2 focus:outline-none"
-                    >
-                      <div className="flex w-full flex-1 items-end justify-center">
-                        <div
-                          style={{
-                            height: val > 0 ? `${heightPct}%` : "4px",
-                          }}
-                          className={`w-full max-w-[30px] rounded-t-md transition-all duration-200 ${
-                            val === 0
-                              ? "bg-slate-100"
-                              : isHovered
-                                ? "bg-emerald-600 shadow-sm"
-                                : "bg-[#0F172A]/85 group-hover:bg-[#0F172A]"
-                          }`}
-                        />
-                      </div>
-                      <span
-                        className={`font-mono-tabular h-4 truncate text-[10px] transition-colors ${
-                          isHovered
-                            ? "font-semibold text-[#0F172A]"
-                            : showTick
-                              ? "text-[#64748B]"
-                              : "text-transparent sm:text-[#94A3B8]"
-                        }`}
-                      >
-                        {point.label.split(" ")[0]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Clean Breakdown + Top Products */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] lg:col-span-5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-              Order Funnel
-            </h2>
-            <span className="font-mono-tabular text-xs text-[#64748B]">
-              {orders.length} total
-            </span>
-          </div>
-
-          {orders.length > 0 && (
-            <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="bg-emerald-600"
-                style={{
-                  width: `${(analytics.lifetimeConfirmedCount / orders.length) * 100}%`,
-                }}
-              />
-              <div
-                className="bg-amber-400"
-                style={{
-                  width: `${(analytics.pendingOrdersCount / orders.length) * 100}%`,
-                }}
-              />
-              <div
-                className="bg-red-400"
-                style={{
-                  width: `${(analytics.rejectedOrdersCount / orders.length) * 100}%`,
-                }}
-              />
-            </div>
-          )}
-
-          <div className="mt-4 divide-y divide-slate-100 text-xs">
-            <div className="flex items-center justify-between py-2.5">
-              <span className="flex items-center gap-2 text-[#475569]">
-                <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                Confirmed &amp; Shipped
-              </span>
-              <span className="font-mono-tabular font-medium text-[#0F172A]">
-                {analytics.lifetimeConfirmedCount} ·{" "}
-                {formatInr(analytics.lifetimeRevenueInr)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="flex items-center gap-2 text-[#475569]">
-                <span className="h-2 w-2 rounded-full bg-amber-400" />
-                Pending
-              </span>
-              <span className="font-mono-tabular font-medium text-[#0F172A]">
-                {analytics.pendingOrdersCount} ·{" "}
-                {formatInr(analytics.pendingPipelineInr)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between py-2.5">
-              <span className="flex items-center gap-2 text-[#475569]">
-                <span className="h-2 w-2 rounded-full bg-red-400" />
-                Not Received
-              </span>
-              <span className="font-mono-tabular font-medium text-[#0F172A]">
-                {analytics.rejectedOrdersCount}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] lg:col-span-7">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
-              Top Products
-            </h2>
-            <span className="text-xs text-[#64748B]">
-              By confirmed revenue
-            </span>
-          </div>
-
-          {analytics.topProducts.length === 0 ? (
-            <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-8 text-center">
-              <FontAwesomeIcon
-                icon={faTrophy}
-                className="h-6 w-6 text-slate-300"
-              />
-              <p className="mt-2.5 text-sm font-semibold text-[#0F172A]">
-                No top products yet
-              </p>
-              <p className="mt-1 max-w-xs text-xs text-[#64748B]">
-                Your best-selling items will rank here once buyers complete
-                confirmed orders.
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                Verify buyer UPI payments, approve orders, and add shipment tracking.
               </p>
             </div>
-          ) : (
-            <div className="mt-3 space-y-3 text-sm">
-              {analytics.topProducts.map((tp, idx) => {
-                const barPct = Math.max(
-                  6,
-                  Math.round((tp.revenueInr / maxTopProductRev) * 100)
-                );
-                return (
-                  <div key={tp.productId} className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <span className="font-mono-tabular w-5 shrink-0 text-xs font-semibold text-[#64748B]">
-                          0{idx + 1}
-                        </span>
-                        <span className="truncate font-medium text-[#0F172A]">
-                          {tp.title}
-                        </span>
-                      </span>
-                      <span className="font-mono-tabular shrink-0 text-xs text-[#64748B]">
-                        <strong className="font-semibold text-[#0F172A]">
-                          {formatInr(tp.revenueInr)}
-                        </strong>{" "}
-                        · {tp.unitsSold} sold
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-[#0F172A]/80"
-                        style={{ width: `${barPct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+            {orderMonthFilter !== "ALL" && filteredOrders.length > 0 && (
+              <span className="font-mono-tabular rounded-full bg-[#E6F4EA] px-3 py-1 text-[11px] font-semibold text-[#0D652D]">
+                {exportPeriodLabel}: {formatInr(filteredConfirmedTotal)}
+              </span>
+            )}
+          </div>
 
-      {/* Order Filter Dropdowns, Search & Export — Clean Mobile & Web Toolbar */}
+          {/* Order Filter Dropdowns, Search & Export — Clean Mobile & Web Toolbar */}
       <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         {/* Full-width Search Bar on mobile so it never gets squished */}
         <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#0F172A] focus-within:ring-2 focus-within:ring-[#0F172A]/10 sm:w-64">
@@ -830,7 +614,13 @@ export function OrdersAnalyticsTab({
                             key={btn.fmt}
                             type="button"
                             onClick={() => runReportExport(item.scope, btn.fmt)}
-                            className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-[#111111] transition hover:border-[#111111] hover:bg-[#111111] hover:text-white"
+                            className={`rounded-md px-2 py-1 text-[10px] font-semibold transition ${
+                              btn.fmt === "excel"
+                                ? "bg-[#E6F4EA] text-[#0D652D] hover:bg-[#CEEAD6]"
+                                : btn.fmt === "csv"
+                                  ? "bg-[#E8F0FE] text-[#174EA6] hover:bg-[#D2E3FC]"
+                                  : "bg-[#FEF7E0] text-[#8F4D00] hover:bg-[#FEEFC3]"
+                            }`}
                           >
                             {btn.label}
                           </button>
@@ -846,24 +636,14 @@ export function OrdersAnalyticsTab({
         </div>
       </div>
 
-      {orderMonthFilter !== "ALL" && filteredOrders.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-[#FAFAFC] px-4 py-2 text-xs text-[#475569]">
-          <span>
-            Showing <strong className="text-[#0F172A]">{filteredOrders.length}</strong>{" "}
-            {filteredOrders.length === 1 ? "order" : "orders"} in{" "}
-            <strong className="text-[#0F172A]">{exportPeriodLabel}</strong>
-          </span>
-          <span className="font-mono-tabular font-semibold text-[#0F172A]">
-            Confirmed: {formatInr(filteredConfirmedTotal)}
-          </span>
-        </div>
-      )}
+      </div>
 
+      {/* Fixed-Height Scrollable Orders Viewport */}
       {filteredOrders.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200/90 bg-[#FAFAFC] px-6 py-12 text-center">
+        <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
           <FontAwesomeIcon
             icon={orderFilter === "ALL" ? faReceipt : faBoxOpen}
-            className="h-7 w-7 text-slate-300"
+            className="h-7 w-7 text-[#1A73E8]/35"
           />
           <p className="mt-3 text-sm font-semibold text-[#0F172A]">
             {orderFilter === "ALL"
@@ -875,23 +655,24 @@ export function OrdersAnalyticsTab({
           </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {groupedOrdersByDate.map(([dateKey, dayOrders]) => {
-            const dayConfirmed = dayOrders
-              .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
-              .reduce((sum, o) => sum + o.amountInr, 0);
-            return (
-              <section key={dateKey} className="space-y-2">
-                <div className="flex items-center justify-between gap-2 px-1 text-xs">
-                  <h3 className="font-semibold text-[#0F172A]">
-                    {formatIstDayHeader(dateKey)}
-                  </h3>
-                  <span className="font-mono-tabular text-[#64748B]">
-                    {dayOrders.length} {dayOrders.length === 1 ? "order" : "orders"}
-                    {dayConfirmed > 0 ? ` · ${formatInr(dayConfirmed)}` : ""}
-                  </span>
-                </div>
-                <div className="divide-y divide-slate-200/80 overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-xs">
+        <>
+          <div className="max-h-[540px] w-full overflow-y-auto sm:max-h-[600px]">
+            {groupedOrdersByDate.map(([dateKey, dayOrders]) => {
+              const dayConfirmed = dayOrders
+                .filter((o) => o.status === "CONFIRMED" || o.status === "SHIPPED")
+                .reduce((sum, o) => sum + o.amountInr, 0);
+              return (
+                <section key={dateKey}>
+                  <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-y border-slate-200/80 bg-[#F8FAFC]/95 px-4 py-2 text-xs backdrop-blur-xs sm:px-6">
+                    <h3 className="font-semibold text-[#0F172A]">
+                      {formatIstDayHeader(dateKey)}
+                    </h3>
+                    <span className="font-mono-tabular text-[#64748B]">
+                      {dayOrders.length} {dayOrders.length === 1 ? "order" : "orders"}
+                      {dayConfirmed > 0 ? ` · ${formatInr(dayConfirmed)}` : ""}
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200/80 bg-white">
                   {dayOrders.map((order) => (
                     <div
                       key={order.id}
@@ -1187,22 +968,182 @@ export function OrdersAnalyticsTab({
                     </div>
                   ))}
                 </div>
-              </section>
-            );
-          })}
-          {hasMoreOrders && (
-            <div className="flex justify-center pt-2">
+                </section>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-slate-200/80 bg-[#FAFAFC] px-4 py-3 text-xs sm:px-6">
+            <span className="font-mono-tabular text-[#64748B]">
+              Showing{" "}
+              <strong className="text-[#0F172A]">
+                {visibleOrders.length}
+              </strong>{" "}
+              of{" "}
+              <strong className="text-[#0F172A]">
+                {filteredOrders.length}
+              </strong>{" "}
+              {filteredOrders.length === 1 ? "order" : "orders"} · Scroll inside to browse
+            </span>
+            {hasMoreOrders && (
               <button
                 type="button"
                 onClick={() => setVisibleOrderCount((c) => c + 25)}
-                className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-medium text-[#111111] transition hover:bg-slate-50"
+                className="h-8 rounded-lg bg-[#E8F0FE] px-3 text-xs font-semibold text-[#174EA6] transition hover:bg-[#D2E3FC]"
               >
-                Show 25 more ({filteredOrders.length - visibleOrderCount} remaining)
+                Load 25 more ({filteredOrders.length - visibleOrderCount} left)
               </button>
+            )}
+          </div>
+        </>
+      )}
+      </section>
+
+      {/* Analytics & Insights Section (Charts + Funnel + Top Products) */}
+      <CrmChartsSection
+        orders={orders}
+        analytics={analytics}
+        crmCustomers={crmCustomers}
+        repeatCustomersCount={repeatCustomersCount}
+        totalCustomersCount={totalCustomersCount}
+        repeatRatePercent={repeatRatePercent}
+      />
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] sm:p-6 lg:col-span-5">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-display-brief text-sm font-bold uppercase tracking-wider text-[#64748B]">
+              Order Funnel
+            </h2>
+            <span className="font-mono-tabular text-xs font-medium text-[#64748B]">
+              {orders.length} total
+            </span>
+          </div>
+
+          {orders.length > 0 && (
+            <div className="mt-3.5 flex h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="bg-[#1E8E3E]"
+                style={{
+                  width: `${(analytics.lifetimeConfirmedCount / orders.length) * 100}%`,
+                }}
+              />
+              <div
+                className="bg-[#F9AB00]"
+                style={{
+                  width: `${(analytics.pendingOrdersCount / orders.length) * 100}%`,
+                }}
+              />
+              <div
+                className="bg-[#D93025]"
+                style={{
+                  width: `${(analytics.rejectedOrdersCount / orders.length) * 100}%`,
+                }}
+              />
+            </div>
+          )}
+
+          <div className="mt-4 divide-y divide-slate-100 text-xs">
+            <div className="flex items-center justify-between py-2.5">
+              <span className="flex items-center gap-2 text-[#475569]">
+                <span className="h-2 w-2 rounded-full bg-[#1E8E3E]" />
+                Confirmed &amp; Shipped
+              </span>
+              <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                {analytics.lifetimeConfirmedCount}
+                {orders.length > 0
+                  ? ` (${Math.round((analytics.lifetimeConfirmedCount / orders.length) * 100)}%)`
+                  : ""}{" "}
+                · {formatInr(analytics.lifetimeRevenueInr)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <span className="flex items-center gap-2 text-[#475569]">
+                <span className="h-2 w-2 rounded-full bg-[#F9AB00]" />
+                Pending UTR Check
+              </span>
+              <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                {analytics.pendingOrdersCount}
+                {orders.length > 0
+                  ? ` (${Math.round((analytics.pendingOrdersCount / orders.length) * 100)}%)`
+                  : ""}{" "}
+                · {formatInr(analytics.pendingPipelineInr)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between py-2.5">
+              <span className="flex items-center gap-2 text-[#475569]">
+                <span className="h-2 w-2 rounded-full bg-[#D93025]" />
+                Not Received
+              </span>
+              <span className="font-mono-tabular font-semibold text-[#0F172A]">
+                {analytics.rejectedOrdersCount}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-[0_10px_30px_-24px_rgba(15,23,42,0.16)] sm:p-6 lg:col-span-7">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="font-display-brief text-sm font-bold uppercase tracking-wider text-[#64748B]">
+              Top Products
+            </h2>
+            <span className="text-xs text-[#64748B]">
+              By confirmed revenue
+            </span>
+          </div>
+
+          {analytics.topProducts.length === 0 ? (
+            <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/90 bg-[#F8FAFC] px-6 py-8 text-center">
+              <FontAwesomeIcon
+                icon={faTrophy}
+                className="h-6 w-6 text-[#1A73E8]/35"
+              />
+              <p className="mt-2.5 text-sm font-semibold text-[#0F172A]">
+                No top products yet
+              </p>
+              <p className="mt-1 max-w-xs text-xs text-[#64748B]">
+                Your best-selling items will rank here once buyers complete
+                confirmed orders.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-3.5 space-y-3 text-sm">
+              {analytics.topProducts.map((tp, idx) => {
+                const barPct = Math.max(
+                  6,
+                  Math.round((tp.revenueInr / maxTopProductRev) * 100)
+                );
+                return (
+                  <div key={tp.productId} className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className="font-mono-tabular w-5 shrink-0 text-xs font-semibold text-[#64748B]">
+                          0{idx + 1}
+                        </span>
+                        <span className="truncate font-medium text-[#0F172A]">
+                          {tp.title}
+                        </span>
+                      </span>
+                      <span className="font-mono-tabular shrink-0 text-xs text-[#64748B]">
+                        <strong className="font-semibold text-[#0F172A]">
+                          {formatInr(tp.revenueInr)}
+                        </strong>{" "}
+                        · {tp.unitsSold} sold
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className="h-full rounded-full bg-[#1A73E8]/85"
+                        style={{ width: `${barPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
-      )}
+      </div>
     </div>
   );
 }

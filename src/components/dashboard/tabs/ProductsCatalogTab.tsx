@@ -6,6 +6,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import {
   faAlignLeft,
   faArrowLeft,
+  faBoxOpen,
+  faCircleCheck,
   faCircleNotch,
   faCloudArrowUp,
   faComments,
@@ -672,7 +674,7 @@ export function ProductsCatalogTab({
                 uploadingProdVideo ||
                 prodImageUrls.length + prodVideoUrls.length === 0
               }
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-5 text-sm font-medium text-white transition-all hover:bg-[#1E293B] active:scale-[0.99] disabled:opacity-50"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#1A73E8] px-5 text-sm font-semibold text-white shadow-xs transition-all hover:bg-[#1557B0] active:scale-[0.99] disabled:opacity-50"
             >
               {savingProduct ? (
                 <FontAwesomeIcon
@@ -690,22 +692,112 @@ export function ProductsCatalogTab({
           </form>
         </div>
       ) : (
-        <div className="animate-fade-in min-w-0 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-[#FAFAFC] px-5 py-3.5">
+        <div className="animate-fade-in min-w-0 space-y-4">
+          {(() => {
+            const maxCatalogLimit = isPro
+              ? PLAN_LIMITS.PRO.maxProducts
+              : PLAN_LIMITS.FREE.maxProducts;
+            const inStockCount = products.filter((p) => p.inStock).length;
+            const soldOutCount = products.length - inStockCount;
+            const pendingQnaCount = qnaList.filter((q) => !q.answeredAt).length;
+            return (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-3.5">
+                <div className="rounded-2xl bg-[#E8F0FE] p-3.5 transition-shadow hover:shadow-sm sm:p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#174EA6] sm:text-[11px]">
+                      Catalog Slots
+                    </span>
+                    <FontAwesomeIcon
+                      icon={faLayerGroup}
+                      className="h-3.5 w-3.5 shrink-0 text-[#1A73E8]"
+                    />
+                  </div>
+                  <p className="font-mono-tabular mt-1.5 text-xl font-bold text-[#0D2B5C] sm:mt-2 sm:text-2xl">
+                    {products.length}/{maxCatalogLimit}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#174EA6]/80">
+                    {Math.max(0, maxCatalogLimit - products.length)} remaining
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#E6F4EA] p-3.5 transition-shadow hover:shadow-sm sm:p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#0D652D] sm:text-[11px]">
+                      In Stock
+                    </span>
+                    <FontAwesomeIcon
+                      icon={faCircleCheck}
+                      className="h-3.5 w-3.5 shrink-0 text-[#1E8E3E]"
+                    />
+                  </div>
+                  <p className="font-mono-tabular mt-1.5 text-xl font-bold text-[#063B1A] sm:mt-2 sm:text-2xl">
+                    {inStockCount}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#0D652D]/80">
+                    Live on storefront
+                  </p>
+                </div>
+
+                <div className="rounded-2xl bg-[#FEF7E0] p-3.5 transition-shadow hover:shadow-sm sm:p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#8F4D00] sm:text-[11px]">
+                      Sold Out
+                    </span>
+                    <FontAwesomeIcon
+                      icon={faBoxOpen}
+                      className="h-3.5 w-3.5 shrink-0 text-[#B06000]"
+                    />
+                  </div>
+                  <p className="font-mono-tabular mt-1.5 text-xl font-bold text-[#5C3100] sm:mt-2 sm:text-2xl">
+                    {soldOutCount}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#8F4D00]/80">
+                    {soldOutCount > 0 ? "Tap to restock" : "All stocked up"}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenQnaTab}
+                  className="rounded-2xl bg-[#F3E8FD] p-3.5 text-left transition-shadow hover:shadow-sm sm:p-4"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[10px] font-semibold uppercase tracking-wide text-[#681DA8] sm:text-[11px]">
+                      Buyer Q&amp;A
+                    </span>
+                    <FontAwesomeIcon
+                      icon={faComments}
+                      className="h-3.5 w-3.5 shrink-0 text-[#9334E6]"
+                    />
+                  </div>
+                  <p className="font-mono-tabular mt-1.5 text-xl font-bold text-[#3E0F66] sm:mt-2 sm:text-2xl">
+                    {qnaList.length}
+                  </p>
+                  <p className="mt-0.5 truncate text-[11px] text-[#681DA8]/80">
+                    {pendingQnaCount > 0
+                      ? `${pendingQnaCount} needing reply`
+                      : "All answered"}
+                  </p>
+                </button>
+              </div>
+            );
+          })()}
+
+          <div className="flex flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white px-4 py-3.5 shadow-[0_8px_24px_-22px_rgba(15,23,42,0.14)] sm:flex-row sm:items-center sm:justify-between sm:px-5">
             <div>
               <h2 className="font-display-brief text-base font-bold text-[#0F172A]">
                 Product Catalog
               </h2>
               <p className="text-xs text-[#64748B]">
-                {products.length}
-                {!isPro ? `/${PLAN_LIMITS.FREE.maxProducts}` : ""}{" "}
+                {products.length}/
+                {isPro ? PLAN_LIMITS.PRO.maxProducts : PLAN_LIMITS.FREE.maxProducts}{" "}
                 {products.length === 1 ? "item" : "items"} ·{" "}
                 {initialSubscriberCount}{" "}
                 {initialSubscriberCount === 1 ? "subscriber" : "subscribers"}
               </p>
             </div>
-            <div className="flex flex-1 flex-wrap items-center justify-end gap-2 sm:flex-none">
-              <div className="flex h-9 min-w-[180px] flex-1 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 sm:w-56 sm:flex-none">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="flex h-9 w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 transition-colors focus-within:border-[#1A73E8] sm:w-56">
                 <FontAwesomeIcon
                   icon={faMagnifyingGlass}
                   className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]"
@@ -724,14 +816,22 @@ export function ProductsCatalogTab({
                 onClick={() => {
                   if (!isPro && products.length >= PLAN_LIMITS.FREE.maxProducts) {
                     onRequestProUpgrade(
-                      `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for unlimited products.`
+                      `Starter plan includes up to ${PLAN_LIMITS.FREE.maxProducts} products. Upgrade to Studio Pro for up to ${PLAN_LIMITS.PRO.maxProducts} products.`
                     );
+                    return;
+                  }
+                  if (isPro && products.length >= PLAN_LIMITS.PRO.maxProducts) {
                     return;
                   }
                   resetProductForm();
                   setProductView("form");
                 }}
-                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-[#111111] px-4 text-xs font-medium text-white transition-colors hover:bg-[#27272A]"
+                disabled={isPro && products.length >= PLAN_LIMITS.PRO.maxProducts}
+                className={`inline-flex h-9 w-full shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-semibold text-white shadow-xs transition-colors disabled:opacity-50 sm:w-auto ${
+                  !isPro && products.length >= PLAN_LIMITS.FREE.maxProducts
+                    ? "bg-[#9334E6] hover:bg-[#7B1FA2]"
+                    : "bg-[#1A73E8] hover:bg-[#1557B0]"
+                }`}
               >
                 <FontAwesomeIcon
                   icon={
@@ -742,8 +842,10 @@ export function ProductsCatalogTab({
                   className="h-3 w-3"
                 />
                 {!isPro && products.length >= PLAN_LIMITS.FREE.maxProducts
-                  ? "Upgrade for Unlimited"
-                  : "Add Product"}
+                  ? `Upgrade (${PLAN_LIMITS.PRO.maxProducts} max)`
+                  : isPro && products.length >= PLAN_LIMITS.PRO.maxProducts
+                    ? `Limit Reached (${PLAN_LIMITS.PRO.maxProducts})`
+                    : "Add Product"}
               </button>
             </div>
           </div>
@@ -781,10 +883,10 @@ export function ProductsCatalogTab({
                 return (
                 <div
                   key={prod.id}
-                  className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs transition-shadow hover:shadow-md sm:flex-row sm:items-center"
+                  className="flex flex-col gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 shadow-xs transition-shadow hover:shadow-md sm:flex-row sm:items-center sm:justify-between sm:p-4"
                 >
-                  <div className="flex min-w-0 items-center gap-3.5">
-                    <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100">
+                  <div className="flex min-w-0 items-start gap-3 sm:items-center sm:gap-3.5">
+                    <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100 sm:h-14 sm:w-14">
                       {prod.imageUrl ? (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
@@ -807,31 +909,44 @@ export function ProductsCatalogTab({
                         </span>
                       )}
                     </div>
-                    <div className="min-w-0">
-                      <h3 className="font-display-brief truncate text-base font-bold text-[#0F172A]">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-display-brief line-clamp-2 text-[15px] font-bold leading-snug text-[#0F172A] sm:truncate sm:text-base">
                         {prod.title}
                       </h3>
-                      <p className="font-mono-tabular mt-0.5 text-xs text-[#64748B]">
-                        <strong className="text-[#0F172A]">
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[#64748B]">
+                        <strong className="font-mono-tabular text-[#0F172A]">
                           {formatInr(prod.priceInr)}
-                        </strong>{" "}
-                        ·{" "}
-                        {prod.productType === "PICKUP"
-                          ? "Store Pickup"
-                          : prod.productType === "BOTH"
-                            ? "Delivery or Pickup"
-                            : prod.productType === "DIGITAL"
-                              ? "Digital"
-                              : "Deliverable"}{" "}
-                        ·{" "}
-                        {prod.stockCount !== null
-                          ? `${prod.stockCount} left`
-                          : "Unlimited"}
-                      </p>
+                        </strong>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                            prod.productType === "PICKUP"
+                              ? "bg-[#F3E8FD] text-[#681DA8]"
+                              : prod.productType === "BOTH"
+                                ? "bg-[#E4F7FB] text-[#005766]"
+                                : prod.productType === "DIGITAL"
+                                  ? "bg-[#FEF7E0] text-[#8F4D00]"
+                                  : "bg-[#E8F0FE] text-[#174EA6]"
+                          }`}
+                        >
+                          {prod.productType === "PICKUP"
+                            ? "Store Pickup"
+                            : prod.productType === "BOTH"
+                              ? "Delivery or Pickup"
+                              : prod.productType === "DIGITAL"
+                                ? "Digital"
+                                : "Deliverable"}
+                        </span>
+                        <span className="font-mono-tabular text-[11px] text-[#64748B]">
+                          ·{" "}
+                          {prod.stockCount !== null
+                            ? `${prod.stockCount} left`
+                            : "Open stock"}
+                        </span>
+                      </div>
                       {(prod.videoUrl || prodQna.length > 0) && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                           {prod.videoUrl && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F4F5] px-2 py-0.5 text-[10px] font-medium text-[#111111]">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FCE8E6] px-2 py-0.5 text-[10px] font-semibold text-[#A50E0E]">
                               <FontAwesomeIcon icon={faVideo} className="h-2.5 w-2.5" />
                               Video
                             </span>
@@ -840,10 +955,10 @@ export function ProductsCatalogTab({
                             <button
                               type="button"
                               onClick={onOpenQnaTab}
-                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium transition ${
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
                                 pendingQna > 0
-                                  ? "bg-amber-50 text-amber-800 ring-1 ring-amber-200 hover:bg-amber-100"
-                                  : "bg-[#F4F4F5] text-[#52525B] hover:text-[#111111]"
+                                  ? "bg-[#FEF7E0] text-[#8F4D00] hover:bg-[#FEEFC3]"
+                                  : "bg-[#E8F0FE] text-[#174EA6] hover:bg-[#D2E3FC]"
                               }`}
                             >
                               <FontAwesomeIcon icon={faComments} className="h-2.5 w-2.5" />
@@ -856,55 +971,57 @@ export function ProductsCatalogTab({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5 sm:shrink-0 sm:justify-end sm:border-t-0 sm:pt-0">
                     <button
                       type="button"
                       onClick={() => handleToggleProductStock(prod.id)}
-                      className={`h-9 shrink-0 rounded-xl px-3 text-xs font-medium transition-colors ${
+                      className={`h-9 flex-1 rounded-xl px-3 text-center text-xs font-semibold transition-colors sm:flex-initial ${
                         prod.inStock
-                          ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/20 hover:bg-emerald-100"
-                          : "bg-[#F5F5F7] text-[#475569] hover:bg-[#E8E8ED]"
+                          ? "bg-[#E6F4EA] text-[#0D652D] hover:bg-[#CEEAD6]"
+                          : "bg-[#FCE8E6] text-[#A50E0E] hover:bg-[#FAD2CF]"
                       }`}
                     >
                       {prod.inStock ? "In Stock" : "Sold Out"}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => startEditProduct(prod)}
-                      aria-label={`Edit ${prod.title}`}
-                      title="Edit product"
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:bg-slate-50 hover:text-[#0F172A]"
-                    >
-                      <FontAwesomeIcon
-                        icon={faPenToSquare}
-                        className="h-3.5 w-3.5"
-                      />
-                    </button>
-
-                    {confirmDeleteProdId === prod.id ? (
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={deletingProdId === prod.id}
-                        onClick={() => handleDeleteProduct(prod.id)}
-                        className="h-9 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
-                      >
-                        {deletingProdId === prod.id ? "Deleting..." : "Confirm?"}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteProdId(prod.id)}
-                        aria-label={`Delete ${prod.title}`}
-                        title="Delete product"
-                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                        onClick={() => startEditProduct(prod)}
+                        aria-label={`Edit ${prod.title}`}
+                        title="Edit product"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:border-[#1A73E8]/40 hover:bg-[#E8F0FE]/60 hover:text-[#174EA6]"
                       >
                         <FontAwesomeIcon
-                          icon={faTrashCan}
+                          icon={faPenToSquare}
                           className="h-3.5 w-3.5"
                         />
                       </button>
-                    )}
+
+                      {confirmDeleteProdId === prod.id ? (
+                        <button
+                          type="button"
+                          disabled={deletingProdId === prod.id}
+                          onClick={() => handleDeleteProduct(prod.id)}
+                          className="h-9 shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          {deletingProdId === prod.id ? "Deleting..." : "Confirm?"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteProdId(prod.id)}
+                          aria-label={`Delete ${prod.title}`}
+                          title="Delete product"
+                          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-[#475569] transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-700"
+                        >
+                          <FontAwesomeIcon
+                            icon={faTrashCan}
+                            className="h-3.5 w-3.5"
+                          />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );

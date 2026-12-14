@@ -267,7 +267,7 @@ export function StudioProUpgradeModal({
           {/* Pro Highlights */}
           <div className="grid grid-cols-2 gap-2 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3 text-[11px] text-[#334155]">
             {[
-              "Unlimited products",
+              "Up to 300 products per studio",
               "Up to 5 photos/videos per item",
               "All 9 distinct storefront themes",
               "Daily Telegram sales trend graphs",
